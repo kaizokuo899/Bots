@@ -1,19 +1,17 @@
- "{
-  "name": "levi-daddy-wp-edition-v10",
-  "version": "10.0.0",
-  "description": "LEVI DADDY WP EDITION V10 WhatsApp Multi-Bot & Render Control Panel",
-  "type": "module",
+{
+  "name": "l3v1-control-bot",
+  "version": "1.0.0",
+  "description": "L3V1 CONTROL WhatsApp Bot & Web Pairing Dashboard",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
   "dependencies": {
-    "@hapi/boom": "^10.0.1",
-    "@whiskeysockets/baileys": "^6.7.8",
+    "@hapi/boom": "^10.0.2",
+    "@whiskeysockets/baileys": "^6.7.16",
     "dotenv": "^16.4.7",
-    "pino": "^9.5.0"
-  },
-  "engines": {
-    "node": ">=18"
+    "express": "^4.21.2",
+    "pino": "^9.6.0",
+    "socket.io": "^4.8.1"
   }
 }
