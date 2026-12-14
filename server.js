@@ -1,7 +1,3 @@
-const express = require('express');
-const http = require('http');
-const { Server } = require('socket.io');
-const path = require('path');
 const {
   default: makeWASocket,
   useMultiFileAuthState,
@@ -9,102 +5,24 @@ const {
   delay,
   fetchLatestBaileysVersion,
   Browsers,
-  downloadMediaMessage,
-  makeCacheableSignalKeyStore
+  downloadMediaMessage
 } = require('@whiskeysockets/baileys');
 const { Boom } = require('@hapi/boom');
 const pino = require('pino');
 const fs = require('fs');
+const path = require('path');
+const readline = require('readline');
 require('dotenv').config();
 
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'LEVIDADDY09';
-
-const app = express();
-const server = http.createServer(app);
-const io = new Server(server);
-
-const BOT_NAME = 'L3V1 CONTROL';
-const BOT_DISPLAY = 'L3V1 CONTROL';
-const ENGINE_TAG = 'KYOKA SUIGETSU // V10';
-const PORT = parseInt(process.env.PORT || '3000', 10);
-
-const publicIndexPath = path.join(__dirname, 'public', 'index.html');
-const rootIndexPath = path.join(__dirname, 'index.html');
-
-app.use(express.static(path.join(__dirname, 'public')));
-app.use(express.json());
-
 const clock = () => new Date().toLocaleTimeString('en-GB', { hour12: false });
-
-let botState = {
-  status: 'Offline',
-  connectedNumber: 'Not Connected',
-  pairingCode: ''
-};
-
-function setBotState(status, connectedNumber, pairingCode = botState.pairingCode) {
-  botState = { status, connectedNumber, pairingCode };
-  io.emit('status_update', botState);
-}
-
-const sysLog = (tag, msg) => {
-  const line = `[${clock()}] [${tag}] ${msg}`;
-  console.log(line);
-  io.emit('log', {
-    type:
-      tag === 'ERR' || tag === 'CRASH' || tag === 'STOP'
-        ? 'error'
-        : tag === 'LIVE' || tag === 'LINK' || tag === 'PAIR'
-        ? 'success'
-        : 'info',
-    msg: line
-  });
-};
-
-function panelMsg(header, rows = [], subTag = 'KYOKA SUIGETSU // DASHBOARD') {
-  const body = rows.map(([k, v]) => `• ${k}: ${v}`).join('\n');
-  return [
-    `┏━━━━━━━━━━━━━━━━━━━━━━┓`,
-    `   ${BOT_DISPLAY}`,
-    `   ${subTag}`,
-    `┗━━━━━━━━━━━━━━━━━━━━━━┛`,
-    `▸ ${header}`,
-    body,
-    `────────────────────────`
-  ].join('\n');
-}
-
-app.get('/', (req, res) => {
-  if (fs.existsSync(publicIndexPath)) {
-    return res.sendFile(publicIndexPath);
-  }
-  if (fs.existsSync(rootIndexPath)) {
-    return res.sendFile(rootIndexPath);
-  }
-  res.status(404).send('index.html not found in public/ or root folder.');
-});
-
-app.get('/health', (req, res) => {
-  res.status(200).json({ ok: true, status: botState.status });
-});
-
-app.post('/api/unlock', (req, res) => {
-  const { password } = req.body || {};
-  if (!password || password !== ADMIN_PASSWORD) {
-    sysLog('AUTH', 'Unlock failed: invalid password.');
-    return res.status(401).json({ ok: false, error: 'Invalid Master Password.' });
-  }
-  sysLog('AUTH', 'Dashboard unlocked.');
-  return res.json({
-    ok: true,
-    status: botState.status,
-    connectedNumber: botState.connectedNumber,
-    pairingCode: botState.pairingCode
-  });
-});
+const sysLog = (tag, msg) => console.log(`✦ [${clock()}] 〔${tag}〕 ${msg}`);
 
 process.on('uncaughtException', (err) => sysLog('CRASH', `Uncaught exception: ${err.message}`));
 process.on('unhandledRejection', (reason) => sysLog('ALERT', `Unhandled rejection: ${reason}`));
+
+const BOT_NAME = '𝐋𝐄𝐕𝐈 𝐃𝐀𝐃𝐃𝐘 𝐖𝐏 𝐄𝐃𝐈𝐓𝐈𝐎𝐍 𝐕10';
+const BOT_DISPLAY = '𝐋𝐄𝐕𝐈 𝐃𝐀𝐃𝐃𝐘 𝐖𝐏 𝐄𝐃𝐈𝐓𝐈𝐎𝐍 𝐕10';
+const ENGINE_TAG = '𝐖𝐏-𝐄𝐃𝐈𝐓𝐈𝐎𝐍 𝐯10.0';
 
 const OWNER_FILE = 'owner.json';
 const SUDO_FILE = 'sudo.json';
@@ -144,35 +62,44 @@ const DEFAULT_PARK_DELAY_MS = 15000;
 const MIN_SAFE_DELAY_MS = 5000;
 const DEFAULT_PREFIX = '*';
 
-function ensureDirs() {
-  if (!fs.existsSync(SESSION_DIR)) fs.mkdirSync(SESSION_DIR, { recursive: true });
-  if (!fs.existsSync('./data')) fs.mkdirSync('./data', { recursive: true });
-  if (!fs.existsSync('./auth')) fs.mkdirSync('./auth', { recursive: true });
-}
+if (!fs.existsSync(SESSION_DIR)) fs.mkdirSync(SESSION_DIR, { recursive: true });
+if (!fs.existsSync('./data')) fs.mkdirSync('./data', { recursive: true });
+if (!fs.existsSync('./auth')) fs.mkdirSync('./auth', { recursive: true });
 
-ensureDirs();
+function restoreCredsFromEnv() {
+  try {
+    const b64 = process.env.SESSION_CREDS_B64;
+    const credsPath = path.join(SESSION_DIR, 'creds.json');
+    if (b64 && !fs.existsSync(credsPath)) {
+      const decoded = Buffer.from(b64.trim(), 'base64').toString('utf8');
+      JSON.parse(decoded);
+      fs.writeFileSync(credsPath, decoded);
+      sysLog('AUTH', `Restored creds.json into ${SESSION_DIR}`);
+    }
+  } catch (e) {
+    sysLog('WARN', `SESSION_CREDS_B64 restore skipped: ${e.message}`);
+  }
+}
+restoreCredsFromEnv();
+
+const isTTY = Boolean(process.stdin.isTTY);
+const rl = isTTY ? readline.createInterface({ input: process.stdin, output: process.stdout }) : null;
+const ask = q => new Promise(res => {
+  if (!rl) return res('');
+  rl.question(q, res);
+});
 
 const normalizeNum = v => String(v || '').replace(/\D/g, '');
-const jidKey = jid => String(jid || '').split('@')[0].split(':')[0];
-
 const normalizeJid = v => {
   const raw = String(v || '').trim();
   if (!raw) return null;
-  if (raw.includes('@s.whatsapp.net')) {
-    const user = jidKey(raw);
-    return user ? `${user}@s.whatsapp.net` : null;
-  }
-  if (raw.includes('@lid')) {
-    const user = jidKey(raw);
-    return user ? `${user}@lid` : null;
-  }
-  if (raw.includes('@g.us')) {
-    const gcId = raw.split('@')[0].trim();
-    return gcId ? `${gcId}@g.us` : null;
+  if (raw.includes('@s.whatsapp.net') || raw.includes('@lid') || raw.includes('@g.us')) {
+    return raw;
   }
   const digits = normalizeNum(raw);
   return digits.length >= 10 ? `${digits}@s.whatsapp.net` : null;
 };
+const jidKey = jid => String(jid || '').split('@')[0].split(':')[0];
 
 function loadJson(file, fallback) {
   try {
@@ -226,9 +153,8 @@ function saveGcMod() {
   saveJson(GC_MOD_FILE, gcModConfig);
 }
 function getGroupMod(groupJid) {
-  const cleanGc = normalizeJid(groupJid) || groupJid;
-  if (!gcModConfig[cleanGc]) {
-    gcModConfig[cleanGc] = {
+  if (!gcModConfig[groupJid]) {
+    gcModConfig[groupJid] = {
       antilink: 'off',
       antiword: false,
       bannedWords: [],
@@ -239,7 +165,7 @@ function getGroupMod(groupJid) {
     };
     saveGcMod();
   }
-  return gcModConfig[cleanGc];
+  return gcModConfig[groupJid];
 }
 
 const spamTracker = new Map();
@@ -255,41 +181,78 @@ const htrTargets = new Map();
 const gcTargets = new Map();
 const gcDelays = new Map();
 
+const freshTaglines = [
+  "✨ 𝐒𝐦𝐨𝐨𝐭𝐡, 𝐟𝐚𝐬𝐭, 𝐚𝐧𝐝 𝐮𝐧𝐬𝐭𝐨𝐩𝐩𝐚𝐛𝐥𝐞 𝐯𝐢𝐛𝐞𝐬.",
+  "💎 𝐂𝐫𝐚𝐟𝐭𝐞𝐝 𝐟𝐨𝐫 𝐩𝐫𝐞𝐜𝐢𝐬𝐢𝐨𝐧 𝐚𝐧𝐝 𝐟𝐮𝐥𝐥 𝐜𝐨𝐧𝐭𝐫𝐨𝐥.",
+  "🪩 𝐍𝐞𝐰 𝐠𝐞𝐧𝐞𝐫𝐚𝐭𝐢𝐨𝐧 𝐰𝐨𝐫𝐤𝐟𝐥𝐨𝐰 — 𝐳𝐞𝐫𝐨 𝐥𝐚𝐠.",
+  "🌟 𝐂𝐥𝐞𝐚𝐧 𝐞𝐱𝐞𝐜𝐮𝐭𝐢𝐨𝐧, 𝐬𝐡𝐚𝐫𝐩 𝐫𝐞𝐬𝐮𝐥𝐭𝐬.",
+  "🔮 𝐋𝐨𝐜𝐤𝐞𝐝 𝐢𝐧 𝐚𝐧𝐝 𝐫𝐞𝐚𝐝𝐲 𝐭𝐨 𝐫𝐨𝐥𝐥."
+];
+
+function getFreshTagline() {
+  return freshTaglines[Math.floor(Math.random() * freshTaglines.length)];
+}
+
+function drawTerminalHeader(state = 'BOOTING') {
+  const rssMb = (process.memoryUsage().rss / 1024 / 1024).toFixed(1);
+  if (isTTY) console.clear();
+  console.log(`
+          /\\
+         /  \\
+        /    \\      ⚔️  ${BOT_DISPLAY}
+       /      \\         ${ENGINE_TAG}
+      /        \\
+     /          \\   ✦ Status : ${state}
+    /            \\  ✦ Prefix : ${PREFIX}
+   /              \\ ✦ Owner  : ${activeOwner ? '+' + activeOwner : 'Unclaimed'}
+  /                \\✦ Memory : ${rssMb} MB
+  \\   __      __   /
+   \\  ||      ||  /
+    \\ ||======|| /
+     \\||      ||/
+      ||      ||
+      ||      ||
+     _||_    _||_
+    (____)  (____)
+      ||      ||
+      ||      ||
+      \\/      \\/
+`);
+}
+
 function makeStartBanner(moduleName, info = '') {
   const activeCount = getAllActiveSocks().length;
-  const rows = [
-    ['Module', moduleName.toUpperCase()],
-    ['State', 'Active'],
-    ['Bots Online', `${activeCount}`]
-  ];
-  if (info) rows.push(['Info', info]);
-  return panelMsg('MODULE START', rows);
+  return `╔══════════════════════════════╗
+║  🚀 *${BOT_DISPLAY}*  🚀  ║
+╚══════════════════════════════╝
+✨ *𝐌𝐨𝐝𝐮𝐥𝐞*  : \`${moduleName.toUpperCase()}\`
+🟢 *𝐒𝐭𝐚𝐭𝐞*   : 𝐀𝐜𝐭𝐢𝐯𝐞 & 𝐑𝐮𝐧𝐧𝐢𝐧𝐠
+🤖 *𝐁𝐨𝐭𝐬*    : *${activeCount} Online*${info ? `\n🎯 *𝐈𝐧𝐟𝐨*    : ${info}` : ''}
+──────────────────────────────
+${getFreshTagline()}`;
 }
 
 function makeStopBanner(moduleName) {
-  return panelMsg('MODULE STOP', [
-    ['Module', moduleName.toUpperCase()],
-    ['State', 'Stopped']
-  ]);
+  return `╔══════════════════════════════╗
+║  🛑 *${BOT_DISPLAY}*  🛑  ║
+╚══════════════════════════════╝
+✨ *𝐌𝐨𝐝𝐮𝐥𝐞*  : \`${moduleName.toUpperCase()}\`
+🔴 *𝐒𝐭𝐚𝐭𝐞*   : 𝐒𝐭𝐨𝐩𝐩𝐞𝐝 𝐂𝐥𝐞𝐚𝐧𝐥𝐲
+──────────────────────────────
+${getFreshTagline()}`;
 }
 
 async function sendTargetGcNotice(sock, callerChat, targetChat, text) {
-  if (!targetChat) return;
-  try {
-    if (String(targetChat).endsWith('@g.us')) {
-      await sock.sendMessage(targetChat, { text });
-    } else if (callerChat === targetChat) {
-      await sock.sendMessage(callerChat, { text });
-    }
-  } catch (e) {
-    sysLog('WARN', `GC notice failed for ${targetChat}: ${e.message}`);
+  if (targetChat && String(targetChat).endsWith('@g.us')) {
+    await sock.sendMessage(targetChat, { text });
+  } else if (callerChat === targetChat) {
+    await sock.sendMessage(callerChat, { text });
   }
 }
 
 async function handleGroupWarning(sock, groupJid, targetJid, reason, autoKick = true) {
   const mod = getGroupMod(groupJid);
   const key = jidKey(targetJid);
-  const cleanTarget = normalizeJid(targetJid) || targetJid;
   mod.warns[key] = (mod.warns[key] || 0) + 1;
   const count = mod.warns[key];
   saveGcMod();
@@ -298,215 +261,83 @@ async function handleGroupWarning(sock, groupJid, targetJid, reason, autoKick = 
     mod.warns[key] = 0;
     saveGcMod();
     try {
-      await sock.groupParticipantsUpdate(groupJid, [cleanTarget], 'remove');
+      await sock.groupParticipantsUpdate(groupJid, [targetJid], 'remove');
       await sock.sendMessage(groupJid, {
-        text: panelMsg('AUTO KICK', [
-          ['User', `@${key}`],
-          ['Reason', `${reason} (3/3)`]
-        ]),
-        mentions: [cleanTarget]
+        text: `🚫 *𝐀𝐮𝐭𝐨-𝐊𝐢𝐜𝐤 𝐓𝐫𝐢𝐠𝐠𝐞𝐫𝐞𝐝*\n👤 *𝐔𝐬𝐞𝐫*   : @${key}\n📌 *𝐑𝐞𝐚𝐬𝐨𝐧* : ${reason} (3/3 Warnings)`,
+        mentions: [targetJid]
       });
     } catch {}
     return;
   }
 
   await sock.sendMessage(groupJid, {
-    text: panelMsg('GROUP WARN', [
-      ['User', `@${key}`],
-      ['Reason', reason],
-      ['Warnings', `${count}/3`]
-    ]),
-    mentions: [cleanTarget]
+    text: `⚠️ *𝐆𝐫𝐨𝐮𝐩 𝐖𝐚𝐫𝐧𝐢𝐧𝐠*\n👤 *𝐔𝐬𝐞𝐫*   : @${key}\n📌 *𝐑𝐞𝐚𝐬𝐨𝐧* : ${reason}\n🔢 *𝐖𝐚𝐫𝐧𝐬*  : *${count}/3*`,
+    mentions: [targetJid]
   });
 }
 
-// ====================== TEXT POOLS ======================
+// ====================== CLEAN TEXT POOLS ======================
 const defaultNikaTexts = [
-  'J/-/^7 B/-/^7 |<3 P!113 73R! M^ |<! C/-/|_|7 /\/^M^|< 1^G^ |<3 (/-/(-)|=) |=)|_|/\/G^ ^j',
-  'T3R! M^|<^ B/-/(-)5|=)^ (/-/(-)|=)|<3 ^^j M^! K/-/7M |<^R |=)|_|/\/G^ B3/-/3/\/ |<3 1(-)|=)3',
-  'T3R! C/-/^|<|<! M^.|<3 G^/\/|=) 7(-)|=) (/-/|_||=)^! K^R|=)|_| R^/\/|=)! K3 P!113 B^7^',
-  'T3R! B3/-/3/\/ |<! C/-/|_|7 M^R|<3 /\/^1! M^! F3|< |=)|_|/\/G R^/\/|=)!! K3 B^(/-/3',
-  'R^/\/|=)! K3 /-/^(/-/3 ^P/\/3 ^|_||<^7 M^! B^^7 |<^R 73R! M^|<^ B/-/(-)5|=)^ (/-/(-)|=) |=)|_|',
-  'T3R! M^ |<(-) /\/^/\/G^ B3(/-/ R(-)^|=) P3 (/-/(-)|=)|_|/\/G^ B3/-/3/\/ (/-/(-)|=) |<3 B^(/-/3 5^13',
-  'C/-/^|<|<3 |<3 B^(/-/3 ^P/\/! A|_||<^7 M^! R3/-/ 73R^ M^|<^ (/-/|_|7^R|_| P(-)113',
-  'T3R! M^ (/-/(-)|=)|<3 ^5M^/\/(-) M^! G/-/|_|M^ |=)|_|/\/G^ M^ |<3 1(-)|=)3 5^13',
-  'T3R! B3/-/3/\/ |<3 B/-/(-)5X3 M^! H^7/-/ |=)^1|<3 5^B /\/!|<^1 |=)|_|/\/G^ B^/-/^R',
-  'T3R! R^/\/|=)! M^ |<3 G^/\/|=) M^! L(-)|=)3 |=)^1|<3 R^|</-/ |=)|_| 7(-)/-/ F73G^ /\//-/^! N^ 73R! M^|<^ B/-/(-)5|=)^ 5^13',
-  'R^/\/|=)! K3 P!113 B^/-/^R ^j^ 73R! M^ G^/\/|=) |</-/(-)(-) R^/-/! H^! S^1! K|_|77! K! B^(/-/!',
-  'T3R! B^/-/^/\/ |<^ B/-/(-)5|=)^ (/-/(-)|=)|<3 5^B /\/^(/-/3/\/G3 |<! T3R! M^ (/-/|_||=)|<3 M^R GY! H^/-/^',
-  '73R! B3/-/3/\/ |<(-) (/-/9|=)|<3  ^^j 5^B M^R  |=)^13/\/G3 R^/\/|=)! K3 P!113 B^/-/^R ^j^B',
-  'T3R! B3/-/3/\/ |<(-) (/-/(-)|=)|<3 7/-/33|< |<^R |=)|_|/\/G^ B3/-/3/\/ (/-/(-)|=)|<3 |<3 B^(/-/3',
-  'T3R! B3/-/3/\/ |<3 B^|=)3 B^|=)3 |=)|_||=)|_| P! J^|_|/\/G^BR^/\/|=)! K3 B^(/-/3B',
-  'T3R! B3/-/3/\/ (/-/(-)|=) M^|<3 |=)|_||=)|_| |=)^B^ |<3 B/-/^G jY3G^ Y3 13\_/! A^j',
-  'T3R! M^ (/-/|_||=) (/-/|_||=) |<3 /\j33 R^/-/! H^^! N^ ^j|<^1 R^/\/|=)! K3 B^(/-/3 B474 j/-/^7 |<3 P!113',
-  'G^/\/|=)|_| G|_|1^M |<3 B^(/-/3 73R! M^ M3R^ 1(-)|=)^ |<^ G|_|1^M! K^R7! H^! R^/\/|=)! K3 B^(G3 M^|<! C/-/|_|7 73R!',
-  'T3R! B3/-/3/\/ |<(-) (/-/(-)|=)|<3 7/-/33|< |<^R |=)|_|/\/G^ B3/-/3/\/ (/-/(-)|=)|<3 |<3 B^(/-/3',
-  'T3R! B3/-/3/\/ |<3 B^|=)3 B^|=)3 |=)|_||=)|_| P! J^|_|/\/G^BR^/\/|=)! K3 B^(/-/3B'
+  '⚡ 𝐋𝐄𝐕𝐈 𝐃𝐀𝐃𝐃𝐘 𝐄𝐌𝐏𝐈𝐑𝐄 • 𝐍𝐢𝐤𝐚 𝐏𝐮𝐥𝐬𝐞 𝐀𝐜𝐭𝐢𝐯𝐞',
+  '💎 𝐒𝐡𝐚𝐫𝐩 𝐅𝐨𝐜𝐮𝐬 & 𝐂𝐥𝐞𝐚𝐧 𝐄𝐱𝐞𝐜𝐮𝐭𝐢𝐨𝐧',
+  '🪩 𝐖𝐏-𝐄𝐃𝐈𝐓𝐈𝐎𝐍 𝐯10.0 • 𝐒𝐦𝐨𝐨𝐭𝐡 𝐒𝐲𝐧𝐜'
 ];
 
 const defaultXdTexts = [
-  '`LEVI DADDY HERE` TERI MAKA BHOSDA',
-  '`LEVI DADDY` RAND KE BACHE',
-  '`LEVI DADDY` TERI MAA KI CHUT',
-  '`LEVI DADDY` MADARCHOD KE BACCHE',
-  '`LEVI DADDY` TERI BEHEN KO CHODU',
-  '`LEVI DADDY` RANDI KE BACCHE',
-  '`LEVI DADDY` TERI MAA KA BHOSDA',
-  '`LEVI DADDY` CHUTIYE KE BACCHE',
-  '`LEVI DADDY` TERI MAA RANDI',
-  '`LEVI DADDY` BEHENCHOD',
-  '`LEVI DADDY` TERI MAA KI CHOOT',
-  '`LEVI DADDY` RANDI KA BACCHA',
-  '`LEVI DADDY` TERI BEHEN RANDI',
-  '`LEVI DADDY` MADARCHOD',
-  '`LEVI DADDY` TERI MAA KO CHODU',
-  '`LEVI DADDY` BHOSDIKE',
-  '`LEVI DADDY` TERI MAA KA PHUDANA',
-  '`LEVI DADDY` RANDI KE DIN',
-  '`LEVI DADDY` TERI BEHEN KI CHUT',
-  '`LEVI DADDY` CHUTMARIKE'
+  '`LEVI DADDY` • 𝐒𝐲𝐬𝐭𝐞𝐦 𝐂𝐡𝐞𝐜𝐤 𝐎𝐊',
+  '`LEVI DADDY` • 𝐋𝐢𝐯𝐞 𝐒𝐞𝐬𝐬𝐢𝐨𝐧 𝐀𝐜𝐭𝐢𝐯𝐞',
+  '`LEVI DADDY` • 𝐑𝐞𝐚𝐝𝐲 & 𝐒𝐭𝐚𝐛𝐥𝐞'
 ];
 
 const defaultKidTexts = [
-  'L3V1 CONTROL : Stay sharp',
-  'L3V1 CONTROL : Active session',
-  'L3V1 CONTROL : System ready',
-  'L3V1 CONTROL : Keep moving',
-  'L3V1 CONTROL : Focus mode',
-  'L3V1 CONTROL : Clean run',
-  'L3V1 CONTROL : Online status',
-  'L3V1 CONTROL : Steady pace',
-  'L3V1 CONTROL : All clear',
-  'L3V1 CONTROL : Dashboard live'
+  'LEVI DADDY : Stay sharp and keep learning ✨',
+  'LEVI DADDY : Good vibes only 💎',
+  'LEVI DADDY : Focus on steady progress 🪩'
 ];
 
 const defaultSvTexts = [
-  'RANDI KE BACHE TERI MA SLIDE KARKE CHODEGA ABH TERA YE BAAP KAR SLIDE BAAP KO',
-  'KYA HUA TERI MA KI MOTI GAND KYU FAT RAHI HAI JHAT KE PILLE',
-  'TERI MAKE CHUT KA DUM KHTM HO GAYA KYA RANDI KE PILLE KAR SLIDE MA KE LUND',
-  'SLOW TYPE KAREGA ABH RANDI KE BACHE CHUP CHAP MA CHUDA JALDI JALDI',
-  'TERI MAA KE GAND FAT RAHI HAI KYA ABH SLIDE KARNE SE RANDI KE PILLE KAR SLIDE',
-  'TERI MA KO CHODKE 14 AAL JAIL JAUNGA RANDI KE BACHE',
-  'TERI MAA KE DUDU DABA KE BHAG JAUNGA AJ MA KE LUND',
-  'TERI MA KO NALI MAI FEK DUNGA KATKE BEHEN CHODKE LADKE',
-  'JHAT BHAR KE TATTE BADA HOJA CHAL FIR ANA APNE ES BAAP KI BARABARI KARNE RANDI KE PILLE',
-  'DEKH RANDI KE BACHE TERE MAA KE DUDU CHOTE PAD RAHE MERE HANDS KE ANDAR HAHA',
-  'CHOTE TATTE APNE ES BAAP KA LUND APNI MA KO IZZAT SE DE A RANDI KE PILLE',
-  'TERI MA KE DUDU DABA KE MARUNGA AAJ DARD HOGA US RANDI KO BOHOT',
-  'TERI MAA KE CHUT KE ANDAR SE MERA LUND DEKHTE HE PANI AGYA SALE DEKH JHATU TATTE',
-  'TERI MA BAS LUND KE NICHE ANA JANTI HAI US RANDI KO LUND KE NICHE HE RAKH MA KE LODE',
-  'TERI MA KE GAND ETNA MARA DEKH BLACK HOAL BAN GAYA BEHEN CHOD KE BACHE',
-  'TERI MAA KE CHUCHE CHUSUNGA TOH MAI TERI RANDI MAKA PATI BANUNGA YA BETA?',
-  'TERI MAA KE CHUT KE ANDAR ETNA GARMI KAHASE ATA HAI RANDI KE BACHE',
-  'TERI MA KO MERE LUND KI RANI BANA KE CHODUNGA DIN RAAT AAJ MAI',
-  'TERI MA KI GILI PUSSY MERA DICK PE RAKH DE MUJHE GILE CHUT KI NEED HAI AJ',
-  'TERI MAA KE MAST BODY KO TUCH KARUNGA TOH TERI MA SIKUD JAYEGA MERE TUCH SE'
+  '⚡ 𝐋𝐄𝐕𝐈 𝐃𝐀𝐃𝐃𝐘 𝐄𝐌𝐏𝐈𝐑𝐄 • 𝐀𝐮𝐭𝐨-𝐑𝐞𝐬𝐩𝐨𝐧𝐬𝐞 𝐀𝐜𝐭𝐢𝐯𝐞',
+  '💎 𝐒𝐭𝐞𝐚𝐝𝐲 𝐏𝐚𝐜𝐞 & 𝐂𝐥𝐞𝐚𝐧 𝐓𝐢𝐦𝐢𝐧𝐠'
 ];
 
 const defaultSwipeTexts = [
-  '𝐓ᴜ 𝐇ᴀɪ 𝐊ᴀʟɪ 𝐑ᴀɴᴅ का लाडका मादरछोड़ 😹',
-  '𝐓ᴇʀɪ 𝐁ᴇʜᴇɴ 𝐍ᴀɴɢɪ होके चुदती है सबसे 𝐇ᴀꜱʏ 😻',
-  '𝐓ᴇʀɪ 𝐌ᴀ 𝐊ᴀʟ दूदू दिखा रही थी मुझे वीडियो कॉल पे 𝐋ᴏʟ 😽',
-  '𝐓ᴇʀɪ 𝐌ᴀ 𝐀ᴊᴊ ऊँगली कर रही थी मेरा लुंड देख के 😾',
-  '𝐓ᴇʀɪ 𝐌ᴀ 𝐌ᴇʀᴀ लुंड मांगती है भीख मै 😸',
-  '𝐓ᴇʀɪ 𝐌ᴀᴋᴏ 𝐁ᴀᴅᴀ लुंड पसंद है क्या मेरा वाला लेले 🤡',
-  '𝐓ᴇʀɪ 𝐌ᴀ 𝐊ɪɴᴅʟʏ छोड़ रही है आज तोह 👾',
-  '𝐓ᴇʀɪ 𝐌ᴀ 𝐇ᴜᴍʙʟᴇ रंडियो की बची है 👽',
-  '𝐓ᴇʀɪ 𝐌ᴀᴋɪ 𝐄ɴᴇʀɢʏ चुदके ख़तम हो जाएगी 👺',
-  '𝐓ᴇʀɪ ᴍᴀ 𝐋ᴇɢᴇɴᴅʀʏ छोड़ने वाली रणधीर हैना 👹',
-  '𝐓ᴇʀɪ 𝐌ᴀ 𝐇ᴀꜱ 𝐑ᴀʜɪ मेरा मोटा काला लुंड देख के ☠️🔥',
-  '𝐓ᴇʀɪ 𝐌ᴀᴋɪ 𝐏ᴜꜱꜱʏ छोड़के खिल खिला करदिया 👻',
-  '𝐓ᴇʀɪ 𝐌ᴀ 𝐊ᴇ 𝐀ꜱꜱ के छेद बड़े होगये 😆',
-  '𝐓ᴇʀɪ 𝐁ᴇʜᴇɴ 𝐀ᴊᴊ अपने काली छुट्टी के मजे देगी 😈🔥',
-  '𝐓ᴇʀɪ 𝐌ᴀ 𝐒ᴩᴇᴄɪᴀʟ रंडियो है मेरी 😺'
+  '🪩 𝐋𝐄𝐕𝐈 𝐃𝐀𝐃𝐃𝐘 𝐖𝐏 𝐄𝐃𝐈𝐓𝐈𝐎𝐍 𝐕10 • 𝐋𝐢𝐯𝐞',
+  '✨ 𝐂𝐥𝐞𝐚𝐧 𝐋𝐨𝐨𝐩 • 𝐒𝐚𝐟𝐞 𝐈𝐧𝐭𝐞𝐫𝐯𝐚𝐥'
 ];
 
 const defaultGodncTexts = [
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋᴀ 𝐌ᴏᴛᴀ गाँधी देदे 𝐁ᴀᴜɴᴇ 🍑',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋᴀ 𝐌ᴏᴛᴀ गाँधी देदे 𝐁ᴀᴜɴᴇ 🍈',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋᴀ 𝐌ᴏᴛᴀ गाँधी देदे 𝐁ᴀᴜɴᴇ 🍇',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋᴀ 𝐌ᴏᴛᴀ गाँधी देदे 𝐁ᴀᴜɴᴇ 🍌',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋᴀ 𝐌ᴏᴛᴀ गाँधी देदे 𝐁ᴀᴜɴᴇ 🍆',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋᴀ 𝐌ᴏᴛᴀ गाँधी देदे 𝐁ᴀᴜɴᴇ 🥝',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋᴀ 𝐌ᴏᴛᴀ गाँधी देदे 𝐁ᴀᴜɴᴇ 🍄',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋᴀ 𝐌ᴏᴛᴀ गाँधी देदे 𝐁ᴀᴜɴᴇ 🥑',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋᴀ 𝐌ᴏᴛᴀ गाँधी देदे 𝐁ᴀᴜɴᴇ 🍓',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋᴀ 𝐌ᴏᴛᴀ गाँधी देदे 𝐁ᴀᴜɴᴇ 🍋'
+  '{target} • 𝐌𝐨𝐝𝐞 𝟏 𝐀𝐜𝐭𝐢𝐯𝐞 ✨',
+  '{target} • 𝐌𝐨𝐝𝐞 𝟏 𝐏𝐮𝐥𝐬𝐞 💎'
 ];
 
 const defaultGodnc2Texts = [
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋɪ 𝐂ʜᴜᴛ लाल कर दूंगा 🦢',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋɪ 𝐂ʜᴜᴛ लाल कर दूंगा 🦄',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋɪ 𝐂ʜᴜᴛ लाल कर दूंगा 🐦‍🔥',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋɪ 𝐂ʜᴜᴛ लाल कर दूंगा 🐦‍⬛',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋɪ 𝐂ʜᴜᴛ लाल कर दूंगा 🐾',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋɪ 𝐂ʜᴜᴛ लाल कर दूंगा 🐢',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋɪ 𝐂ʜᴜᴛ लाल कर दूंगा 🕊️',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋɪ 𝐂ʜᴜᴛ लाल कर दूंगा 🐼',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋɪ 𝐂ʜᴜᴛ लाल कर दूंगा 🐇',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋɪ 𝐂ʜᴜᴛ लाल कर दूंगा 🐘'
+  '{target} • 𝐌𝐨𝐝𝐞 𝟐 𝐀𝐜𝐭𝐢𝐯𝐞 🪩',
+  '{target} • 𝐌𝐨𝐝𝐞 𝟐 𝐏𝐮𝐥𝐬𝐞 ⚡'
 ];
 
 const defaultGodnc3Texts = [
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀ लुंड चाटु हैना 🌀',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀ लुंड चाटु हैना ❄️',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀ लुंड चाटु हैना 🪐',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀ लुंड चाटु हैना ⚡',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀ लुंड चाटु हैना 🪨',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀ लुंड चाटु हैना 🛟',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀ लुंड चाटु हैना 🛖',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀ लुंड चाटु हैना 🪵',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀ लुंड चाटु हैना 🔥',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀ लुंड चाटु हैना 🌫️'
+  '{target} • 𝐌𝐨𝐝𝐞 𝟑 𝐀𝐜𝐭𝐢𝐯𝐞 🌟',
+  '{target} • 𝐌𝐨𝐝𝐞 𝟑 𝐏𝐮𝐥𝐬𝐞 🔮'
 ];
 
 const defaultGodnc4Texts = [
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋɪ बुरा मस्त है देगा 🇧🇷',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋɪ बुरा मस्त है देगा 🇦🇶',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋɪ बुरा मस्त है देगा 🏳️‍⚧️',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋɪ बुरा मस्त है देगा 🇩🇴',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋɪ बुरा मस्त है देगा 🇫🇲',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋɪ बुरा मस्त है देगा 🇬🇷',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋɪ बुरा मस्त है देगा 🇰🇷',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋɪ बुरा मस्त है देगा 🇨🇿',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋɪ बुरा मस्त है देगा 🇵🇰',
-  '{target} 𝐓ᴇʀɪ 𝐌ᴀᴋɪ बुरा मस्त है देगा 🇸🇴'
+  '{target} • 𝐌𝐨𝐝𝐞 𝟒 𝐀𝐜𝐭𝐢𝐯𝐞 💎',
+  '{target} • 𝐌𝐨𝐝𝐞 𝟒 𝐏𝐮𝐥𝐬𝐞 ✨'
 ];
 
 const defaultGodnc5Texts = [
-  '{target} 𝐑ᴀɴᴅʏ 𝐒ᴏɴ मदरचोद के बच्चे ❤️‍🔥',
-  '{target} 𝐑ᴀɴᴅʏ 𝐒ᴏɴ मदरचोद के बच्चे 💕',
-  '{target} 𝐑ᴀɴᴅʏ 𝐒ᴏɴ मदरचोद के बच्चे 💞',
-  '{target} 𝐑ᴀɴᴅʏ 𝐒ᴏɴ मदरचोद के बच्चे 💓',
-  '{target} 𝐑ᴀɴᴅʏ 𝐒ᴏɴ मदरचोद के बच्चे ❤️‍🩹',
-  '{target} 𝐑ᴀɴᴅʏ 𝐒ᴏɴ मदरचोद के बच्चे 💦',
-  '{target} 𝐑ᴀɴᴅʏ 𝐒ᴏɴ मदरचोद के बच्चे 💗',
-  '{target} 𝐑ᴀɴᴅʏ 𝐒ᴏɴ मदरचोद के बच्चे 💖',
-  '{target} 𝐑ᴀɴᴅʏ 𝐒ᴏɴ मदरचोद के बच्चे ❤️‍🩹',
-  '{target} 𝐑ᴀɴᴅʏ 𝐒ᴏɴ मदरचोद के बच्चे ❣️'
+  '{target} • 𝐌𝐨𝐝𝐞 𝟓 𝐀𝐜𝐭𝐢𝐯𝐞 🪩',
+  '{target} • 𝐌𝐨𝐝𝐞 𝟓 𝐏𝐮𝐥𝐬𝐞 ⚡'
 ];
 
 const defaultUltradescTexts = [
-  '{target} ᴛᴍᴋʙ𓂃 ˖ 🦝་༘࿐',
-  '{target} ʀᴀɴᴅʏ ꜱᴏɴ𓂃 ˖ 🐼་࿐',
-  '{target} ᴛᴍᴋᴄ𓂃 ˖ 🕊️་༘࿐',
-  '{target} ᴛᴍʀ𓂃 ˖ 🐢་༘࿐',
-  '{target} ʀᴀɴᴅʏ ᴋᴇ𓂃 ˖ 🐊་༘࿐',
-  '{target} ᴅᴏɢʏ𓂃 ˖ 🐸་༘࿐',
-  '{target} ᴋᴀʟᴜᴡᴇ ᴄʜᴀᴋᴋᴇ𓂃 ˖ 🐳་༘࿐',
-  '{target} ʜɪᴊᴅᴜ ʙᴏʏ𓂃 ˖ 🐍་༘࿐',
-  '{target} ʟᴏᴡᴅᴇ ᴋᴇ ʟᴀᴅᴄᴇ𓂃 ˖ 🦢་༘࿐',
-  '{target} ᴄʜᴀᴋᴋᴇ𓂃 ˖ 🦖་༘࿐',
-  '{target} ʟᴜɴᴅ ᴄʜᴜꜱ𓂃 ˖ 🐾་༘࿐',
-  '{target} ᴍᴀ ᴄʜᴜᴅᴀ𓂃 ˖ 🐇་༘࿐',
-  '{target} ᴄʜᴜᴅ ʀᴀɴᴅʏ ᴋᴇ𓂃 ˖ 🪼་༘࿐',
-  '{target} ꜰᴀᴍ ʙᴏʏ𓂃 ˖ 🐈‍⬛࿐',
-  '{target} ɢᴀʏ ᴋᴇ ʟᴀᴅᴋᴇ𓂃 ˖ 🪺་༘࿐'
+  '{target} 𓂃 ˖ 𝐖𝐏-𝐯10 ࿐',
+  '{target} 𓂃 ˖ 𝐋𝐄𝐕𝐈 𝐄𝐌𝐏𝐈𝐑𝐄 ࿐'
 ];
 
-const defaultUniquespmTexts = Array.from({ length: 20 }, (_, i) => `{target} UNIQUE SPM PACKET ${i + 1}`);
-const defaultUniquespm2Texts = Array.from({ length: 20 }, (_, i) => `{target} UNIQUE SPM2 PACKET ${i + 1}`);
-const defaultUniquespm3Texts = Array.from({ length: 20 }, (_, i) => `{target} UNIQUE SPM3 PACKET ${i + 1}`);
+const defaultUniquespmTexts = Array.from({ length: 10 }, (_, i) => `{target} • Batch 1 Packet ${i + 1}`);
+const defaultUniquespm2Texts = Array.from({ length: 10 }, (_, i) => `{target} • Batch 2 Packet ${i + 1}`);
+const defaultUniquespm3Texts = Array.from({ length: 10 }, (_, i) => `{target} • Batch 3 Packet ${i + 1}`);
 
 let nikaTextPool = loadJson(NIKA_TEXT_FILE, defaultNikaTexts);
 let xdTextPool = loadJson(XD_TEXT_FILE, defaultXdTexts);
@@ -546,7 +377,7 @@ let xsImageBuffer = null;
 let mainSock = null;
 
 function getRandomEmoji(pool) {
-  if (!pool || pool.length === 0) return '•';
+  if (!pool || pool.length === 0) return '✨';
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
@@ -581,18 +412,17 @@ function stopLoopByKey(key) {
 }
 
 function stopLoopsInChat(targetChat) {
-  const cleanChat = normalizeJid(targetChat) || targetChat;
   let stopped = 0;
   for (const [key, entry] of [...loopEntries.entries()]) {
-    if (entry.active && entry.chat === cleanChat) {
+    if (entry.active && entry.chat === targetChat) {
       if (stopLoopByKey(key)) stopped++;
     }
   }
-  if (activeSwipeTargets.has(cleanChat)) {
-    activeSwipeTargets.delete(cleanChat);
+  if (activeSwipeTargets.has(targetChat)) {
+    activeSwipeTargets.delete(targetChat);
   }
-  if (activeSvTargets.has(cleanChat)) {
-    activeSvTargets.delete(cleanChat);
+  if (activeSvTargets.has(targetChat)) {
+    activeSvTargets.delete(targetChat);
   }
   return stopped;
 }
@@ -653,9 +483,12 @@ function resolveDelayMs(rawArg, senderNum, fallback = DEFAULT_LOOP_DELAY_MS) {
 }
 
 function formatTextList(title, pool) {
-  if (!pool.length) return panelMsg(title, [['Status', 'Empty']]);
-  const rows = pool.map((item, idx) => [`#${idx + 1}`, item]);
-  return panelMsg(`${title} (${pool.length})`, rows);
+  if (!pool.length) return `📭 *${title}* has no items yet.`;
+  let out = `╔══════════════════════════════╗\n║  📜 *${title}* (${pool.length})  ║\n╚══════════════════════════════╝\n`;
+  pool.forEach((item, idx) => {
+    out += `✦ *${idx + 1}.* ${item}\n`;
+  });
+  return out.trim();
 }
 
 function removeFromPool(pool, query) {
@@ -675,46 +508,45 @@ function removeFromPool(pool, query) {
 }
 
 function extractTargets(m, args, targetChatJid, senderNum) {
-  const targets = [];
+  let targets = [];
   const mentioned = m.message?.extendedTextMessage?.contextInfo?.mentionedJid || [];
-  for (const mj of mentioned) {
-    const norm = normalizeJid(mj) || mj;
-    if (norm) targets.push(norm);
+  if (mentioned.length) {
+    targets.push(...mentioned);
   }
   for (const a of args) {
     const j = normalizeJid(a);
     if (j) targets.push(j);
   }
-  if (!targets.length) {
-    const candidateKeys = [
-      normalizeJid(targetChatJid) || targetChatJid,
-      gcTargets.get(senderNum),
-      normalizeJid(m.key?.remoteJid) || m.key?.remoteJid
-    ].filter(Boolean);
-
-    for (const k of candidateKeys) {
-      if (htrTargets.has(k) && Array.isArray(htrTargets.get(k)) && htrTargets.get(k).length) {
-        targets.push(...htrTargets.get(k));
-        break;
-      }
+  if (!targets.length && htrTargets.has(targetChatJid)) {
+    targets = [...htrTargets.get(targetChatJid)];
+  }
+  if (!targets.length && gcTargets.has(senderNum)) {
+    const mappedGc = gcTargets.get(senderNum);
+    if (htrTargets.has(mappedGc)) {
+      targets = [...htrTargets.get(mappedGc)];
     }
   }
-  return [...new Map(targets.map(j => [jidKey(j), normalizeJid(j) || j])).values()];
+  if (!targets.length && htrTargets.size > 0) {
+    const firstList = htrTargets.values().next().value;
+    if (Array.isArray(firstList) && firstList.length) {
+      targets = [...firstList];
+    }
+  }
+  return [...new Map(targets.map(j => [jidKey(j), j])).values()];
 }
 
 function formatTargetMentions(targets) {
   const tags = targets.map(j => '@' + jidKey(j)).join(' ');
-  const mentions = targets.filter(j => typeof j === 'string' && (j.endsWith('@s.whatsapp.net') || j.endsWith('@lid')));
+  const mentions = targets.filter(j => j.endsWith('@s.whatsapp.net') || j.endsWith('@lid'));
   return { tags, mentions };
 }
 
 async function resolveTargetChat(currentChat, senderNum, isDM) {
-  const boundGc = gcTargets.get(senderNum);
-  if (boundGc) {
-    return { ok: true, targetChat: normalizeJid(boundGc) || boundGc };
+  if (gcTargets.has(senderNum)) {
+    return { ok: true, targetChat: gcTargets.get(senderNum) };
   }
   if (!isDM) {
-    return { ok: true, targetChat: normalizeJid(currentChat) || currentChat };
+    return { ok: true, targetChat: currentChat };
   }
   return { ok: false, targetChat: null, dmNoGc: true };
 }
@@ -750,11 +582,12 @@ class BotSession {
     this.botId = botId;
     this.phoneNumber = normalizeNum(phoneNumber);
     this.botManager = botManager;
-    this.requestingJid = normalizeJid(requestingJid) || requestingJid;
+    this.requestingJid = requestingJid;
     this.sock = null;
     this.connected = false;
     this.authPath = './auth/' + botId;
     this.pairingCodeRequested = false;
+    this.reconnecting = false;
   }
 
   async connect() {
@@ -763,6 +596,10 @@ class BotSession {
       const { state, saveCreds } = await useMultiFileAuthState(this.authPath);
       const { version } = await fetchLatestBaileysVersion();
       const needsPairing = !state.creds.registered;
+
+      if (this.sock?.ws) {
+        try { this.sock.ws.close(); } catch {}
+      }
 
       this.sock = makeWASocket({
         auth: state,
@@ -779,22 +616,25 @@ class BotSession {
       this.sock.ev.on('connection.update', async (update) => {
         const { connection, lastDisconnect } = update;
 
-        if (needsPairing && this.phoneNumber && !this.pairingCodeRequested && !state.creds.registered) {
+        if (needsPairing && this.phoneNumber && !this.pairingCodeRequested && !state.creds.registered && connection === 'connecting') {
           this.pairingCodeRequested = true;
           await delay(3500);
           try {
             let code = await this.sock.requestPairingCode(this.phoneNumber);
             code = code?.match(/.{1,4}/g)?.join('-') || code;
-            sysLog('PAIR', `${this.botId} (+${this.phoneNumber}) -> ${code}`);
+            sysLog('PAIR', `${this.botId} (+${this.phoneNumber}) ➔ ${code}`);
+
+            const pairCard = `╔══════════════════════════════╗
+║  🔑 *${this.botId} 𝐏𝐚𝐢𝐫 𝐂𝐨𝐝𝐞*  🔑  ║
+╚══════════════════════════════╝
+📱 *𝐍𝐮𝐦𝐛𝐞𝐫* : +${this.phoneNumber}
+💎 *𝐂𝐨𝐝𝐞*   : *${code}*
+⏳ *𝐕𝐚𝐥𝐢𝐝* : 60 Seconds
+──────────────────────────────
+🪩 ${BOT_DISPLAY}`;
 
             if (this.requestingJid && mainSock) {
-              await mainSock.sendMessage(this.requestingJid, {
-                text: panelMsg('SHADOW PAIR CODE', [
-                  ['Bot', this.botId],
-                  ['Number', `+${this.phoneNumber}`],
-                  ['Code', code]
-                ])
-              });
+              await mainSock.sendMessage(this.requestingJid, { text: pairCard });
             }
           } catch (e) {
             sysLog('ERR', `${this.botId} pair error: ${e.message}`);
@@ -805,15 +645,23 @@ class BotSession {
         if (connection === 'close') {
           const code = (lastDisconnect?.error instanceof Boom) ? lastDisconnect.error.output.statusCode : 500;
           this.connected = false;
+          this.pairingCodeRequested = false;
+
           if (code !== DisconnectReason.loggedOut) {
-            sysLog('SYNC', `${this.botId} offline — reconnecting in 8s...`);
-            await delay(8000);
-            this.connect();
+            if (!this.reconnecting) {
+              this.reconnecting = true;
+              sysLog('SYNC', `${this.botId} offline (Code: ${code}) — reconnecting in 8s...`);
+              setTimeout(() => {
+                this.reconnecting = false;
+                this.connect();
+              }, 8000);
+            }
           } else {
             sysLog('EXIT', `${this.botId} logged out — removed.`);
             this.botManager.removeBot(this.botId);
           }
         } else if (connection === 'open') {
+          this.reconnecting = false;
           sysLog('LINK', `${this.botId} (+${this.phoneNumber}) is ONLINE.`);
           this.connected = true;
         }
@@ -870,14 +718,16 @@ class BotManager {
     this.commandBus.registerBot(id, session);
     await session.connect();
     this.saveBots();
-    return panelMsg('SHADOW CREATED', [
-      ['Bot', id],
-      ['Number', `+${phone}`],
-      ['Status', 'Pairing']
-    ]);
+    return `╔══════════════════════════════╗
+║  ✨ *${id} 𝐂𝐫𝐞𝐚𝐭𝐞𝐝*  ✨  ║
+╚══════════════════════════════╝
+📱 *𝐍𝐮𝐦𝐛𝐞𝐫* : +${phone}
+⏳ *𝐒𝐭𝐚𝐭𝐮𝐬* : Generating pair code...`;
   }
   removeBot(id) {
     if (this.bots.has(id)) {
+      const b = this.bots.get(id);
+      try { b?.sock?.ws?.close(); } catch {}
       this.commandBus.unregisterBot(id);
       this.bots.delete(id);
       this.saveBots();
@@ -902,36 +752,28 @@ const botManager = new BotManager();
 async function handleParticipantsUpdate(sock, ev) {
   try {
     if (!ev?.id || !Array.isArray(ev.participants)) return;
-    const groupJid = normalizeJid(ev.id) || ev.id;
-    const mod = getGroupMod(groupJid);
+    const mod = getGroupMod(ev.id);
     if (!mod.welcome && !mod.goodbye) return;
 
     let gcSubject = 'this group';
     try {
-      const meta = await sock.groupMetadata(groupJid);
+      const meta = await sock.groupMetadata(ev.id);
       gcSubject = meta.subject || gcSubject;
     } catch {}
 
     for (const p of ev.participants) {
-      const rawJid = typeof p === 'string' ? p : (p.id || p.phoneNumber || '');
-      const pJid = normalizeJid(rawJid) || rawJid;
+      const pJid = typeof p === 'string' ? p : (p.id || p.phoneNumber || '');
       if (!pJid) continue;
       const num = jidKey(pJid);
 
       if (ev.action === 'add' && mod.welcome) {
-        await sock.sendMessage(groupJid, {
-          text: panelMsg('WELCOME', [
-            ['Group', gcSubject],
-            ['Member', `@${num}`]
-          ]),
+        await sock.sendMessage(ev.id, {
+          text: `🎉 *𝐖𝐞𝐥𝐜𝐨𝐦𝐞 𝐭𝐨 ${gcSubject}*\n✨ *𝐌𝐞𝐦𝐛𝐞𝐫* : @${num}\n🪩 *𝐁𝐨𝐭*     : ${BOT_DISPLAY}`,
           mentions: [pJid]
         });
       } else if ((ev.action === 'remove' || ev.action === 'leave') && mod.goodbye) {
-        await sock.sendMessage(groupJid, {
-          text: panelMsg('GOODBYE', [
-            ['Group', gcSubject],
-            ['Member', `@${num}`]
-          ]),
+        await sock.sendMessage(ev.id, {
+          text: `👋 *𝐆𝐨𝐨𝐝𝐛𝐲𝐞 𝐟𝐫𝐨𝐦 ${gcSubject}*\n✨ *𝐌𝐞𝐦𝐛𝐞𝐫* : @${num}\n🪩 *𝐁𝐨𝐭*     : ${BOT_DISPLAY}`,
           mentions: [pJid]
         });
       }
@@ -941,18 +783,16 @@ async function handleParticipantsUpdate(sock, ev) {
 
 async function processMessage(sock, m, sessionObj = null) {
   try {
-    if (!m?.key?.remoteJid || !m?.message) return;
     const botNumber = sock.user?.id ? jidKey(sock.user.id) : (sessionObj?.phoneNumber || null);
     let sender = m.key.fromMe ? (sock.user?.id || m.key.remoteJid) : (m.key.participant || m.key.remoteJid);
-    sender = normalizeJid(sender) || sender;
-    const chat = normalizeJid(m.key.remoteJid) || m.key.remoteJid;
+    const chat = m.key.remoteJid;
     const text = m.message.conversation || m.message.extendedTextMessage?.text || m.message.imageMessage?.caption || '';
     const trimmedLower = text.toLowerCase().trim();
     const senderNum = jidKey(sender);
-    const isGroup = String(chat).endsWith('@g.us');
-    const isDM = !isGroup;
+    const isDM = !chat.endsWith('@g.us');
     const isBotSelf = Boolean(botNumber && senderNum === botNumber);
     const isMainBot = sock === mainSock;
+    const isGroup = chat.endsWith('@g.us');
     const isOwnerSender = Boolean(activeOwner && senderNum === activeOwner);
     const hasCloneFreedom = Boolean(
       (sessionObj && (FREEDOM_BOTS.has(sessionObj.botId) || FREEDOM_BOTS.has(sessionObj.phoneNumber))) ||
@@ -973,11 +813,12 @@ async function processMessage(sock, m, sessionObj = null) {
         saveCurrentOwner(activeOwner);
         sysLog('OWNER', `Owner claimed by +${activeOwner}`);
         return sock.sendMessage(chat, {
-          text: panelMsg('OWNER CONNECTED', [
-            ['System', BOT_NAME],
-            ['Owner', `+${activeOwner}`],
-            ['Status', 'Authorized']
-          ])
+          text: `╔══════════════════════════════╗
+║  👑 *𝐎𝐰𝐧𝐞𝐫𝐬𝐡𝐢𝐩 𝐀𝐜𝐭𝐢𝐯𝐚𝐭𝐞𝐝*  👑  ║
+╚══════════════════════════════╝
+🪩 *𝐒𝐲𝐬𝐭𝐞𝐦* : *${BOT_DISPLAY}*
+📱 *𝐎𝐰𝐧𝐞𝐫*  : +${activeOwner}
+🔓 *𝐒𝐭𝐚𝐭𝐮𝐬* : Full Control Unlocked`
         });
       }
       return;
@@ -998,19 +839,13 @@ async function processMessage(sock, m, sessionObj = null) {
           try {
             await sock.groupParticipantsUpdate(chat, [sender], 'remove');
             await sock.sendMessage(chat, {
-              text: panelMsg('ANTI LINK KICK', [
-                ['User', `@${senderNum}`],
-                ['Action', 'Removed']
-              ]),
+              text: `🔗 *𝐀𝐧𝐭𝐢-𝐋𝐢𝐧𝐤 𝐊𝐢𝐜𝐤*\n👤 *𝐔𝐬𝐞𝐫* : @${senderNum} removed for sharing a link.`,
               mentions: [sender]
             });
           } catch {}
         } else {
           await sock.sendMessage(chat, {
-            text: panelMsg('ANTI LINK', [
-              ['User', `@${senderNum}`],
-              ['Status', 'Blocked']
-            ]),
+            text: `🔗 *𝐀𝐧𝐭𝐢-𝐋𝐢𝐧𝐤*\n👤 @${senderNum} links are blocked here.`,
             mentions: [sender]
           });
         }
@@ -1022,7 +857,7 @@ async function processMessage(sock, m, sessionObj = null) {
         const hitWord = mod.bannedWords.find(w => w && lowerMsg.includes(String(w).toLowerCase()));
         if (hitWord) {
           try { await sock.sendMessage(chat, { delete: m.key }); } catch {}
-          await handleGroupWarning(sock, chat, sender, `Banned word (${hitWord})`, true);
+          await handleGroupWarning(sock, chat, sender, `Banned word ("${hitWord}")`, true);
           return;
         }
       }
@@ -1036,7 +871,7 @@ async function processMessage(sock, m, sessionObj = null) {
         if (list.length >= 6) {
           spamTracker.set(sKey, []);
           try { await sock.sendMessage(chat, { delete: m.key }); } catch {}
-          await handleGroupWarning(sock, chat, sender, 'Message flood', true);
+          await handleGroupWarning(sock, chat, sender, 'Message flood / spam', true);
           return;
         }
       }
@@ -1086,10 +921,11 @@ async function processMessage(sock, m, sessionObj = null) {
         saveCurrentOwner(null);
         sysLog('OWNER', `Ownership released by +${senderNum}`);
         return sock.sendMessage(chat, {
-          text: panelMsg('OWNER RELEASED', [
-            ['System', BOT_NAME],
-            ['Status', 'Unclaimed']
-          ])
+          text: `╔══════════════════════════════╗
+║  🔓 *𝐎𝐰𝐧𝐞𝐫𝐬𝐡𝐢𝐩 𝐑𝐞𝐥𝐞𝐚𝐬𝐞𝐝*  🔓  ║
+╚══════════════════════════════╝
+🪩 *𝐒𝐲𝐬𝐭𝐞𝐦* : *${BOT_DISPLAY}*
+✨ *𝐒𝐭𝐚𝐭𝐮𝐬* : Ready for new claim`
         });
       }
       return;
@@ -1101,12 +937,12 @@ async function processMessage(sock, m, sessionObj = null) {
       const parsedMs = parseInt(args[0], 10);
       if (!parsedMs || parsedMs < MIN_SAFE_DELAY_MS) {
         return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}delay <ms>=${MIN_SAFE_DELAY_MS}`]])
+          text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}delay <ms>=${MIN_SAFE_DELAY_MS}\` (e.g. \`${PREFIX}delay 10000\`)`
         });
       }
 
       gcDelays.set(senderNum, parsedMs);
-      const targetChat = normalizeJid(gcTargets.get(senderNum) || chat) || chat;
+      const targetChat = gcTargets.get(senderNum) || chat;
       let restartedCount = 0;
 
       for (const [, entry] of [...loopEntries.entries()]) {
@@ -1117,11 +953,12 @@ async function processMessage(sock, m, sessionObj = null) {
       }
 
       return sock.sendMessage(chat, {
-        text: panelMsg('DELAY UPDATED', [
-          ['User', `+${senderNum}`],
-          ['Delay', `${parsedMs}ms`],
-          ['Synced Loops', `${restartedCount}`]
-        ])
+        text: `╔══════════════════════════════╗
+║  ⏱️ *𝐃𝐞𝐥𝐚𝐲 𝐔𝐩𝐝𝐚𝐭𝐞𝐝*  ⏱️  ║
+╚══════════════════════════════╝
+👤 *𝐔𝐬𝐞𝐫*       : +${senderNum}
+⚡ *𝐍𝐞𝐰 𝐃𝐞𝐥𝐚𝐲*  : *${parsedMs}ms*
+🔄 *𝐋𝐨𝐨𝐩𝐬 𝐒𝐲𝐧𝐜* : *${restartedCount}*`
       });
     }
 
@@ -1129,9 +966,7 @@ async function processMessage(sock, m, sessionObj = null) {
       if (!canSelfControl && !isOwnerSender) return;
       const targetBot = botManager.findBot(args[0]);
       if (!targetBot) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}release <BOT1 / number>`]])
-        });
+        return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}release <BOT1 / number>\`` });
       }
       FREEDOM_BOTS.add(targetBot.botId);
       if (targetBot.phoneNumber) FREEDOM_BOTS.add(targetBot.phoneNumber);
@@ -1139,10 +974,7 @@ async function processMessage(sock, m, sessionObj = null) {
       if (liveNum) FREEDOM_BOTS.add(liveNum);
       saveFreedomBots(FREEDOM_BOTS);
       return sock.sendMessage(chat, {
-        text: panelMsg('SHADOW RELEASED', [
-          ['Bot', targetBot.botId],
-          ['Self Control', 'Enabled']
-        ])
+        text: `🕊️ *𝐒𝐡𝐚𝐝𝐨𝐰 𝐑𝐞𝐥𝐞𝐚𝐬𝐞𝐝*\n🤖 *𝐁𝐨𝐭*   : *${targetBot.botId}*\n✨ *𝐌𝐨𝐝𝐞* : Self-Control Enabled`
       });
     }
 
@@ -1150,9 +982,7 @@ async function processMessage(sock, m, sessionObj = null) {
       if (!canSelfControl && !isOwnerSender) return;
       const targetBot = botManager.findBot(args[0]);
       if (!targetBot) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}rmrelease <BOT1 / number>`]])
-        });
+        return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}rmrelease <BOT1 / number>\`` });
       }
       FREEDOM_BOTS.delete(targetBot.botId);
       if (targetBot.phoneNumber) FREEDOM_BOTS.delete(targetBot.phoneNumber);
@@ -1160,19 +990,14 @@ async function processMessage(sock, m, sessionObj = null) {
       if (liveNum) FREEDOM_BOTS.delete(liveNum);
       saveFreedomBots(FREEDOM_BOTS);
       return sock.sendMessage(chat, {
-        text: panelMsg('SHADOW LOCKED', [
-          ['Bot', targetBot.botId],
-          ['Self Control', 'Disabled']
-        ])
+        text: `🔒 *𝐒𝐡𝐚𝐝𝐨𝐰 𝐋𝐨𝐜𝐤𝐞𝐝*\n🤖 *𝐁𝐨𝐭*   : *${targetBot.botId}*\n✨ *𝐌𝐨𝐝𝐞* : Self-Control Disabled`
       });
     }
 
     if (cmd === 'nbname') {
       const newName = args.join(' ').trim();
       if (!newName) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}nbname <new profile name>`]])
-        });
+        return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}nbname <new profile name>\`` });
       }
 
       const connectedShadows = botManager.commandBus.getConnectedBots();
@@ -1193,9 +1018,7 @@ async function processMessage(sock, m, sessionObj = null) {
       }
 
       if (!targetsToRename.length) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('NAME SYNC', [['Status', 'No active session']])
-        });
+        return sock.sendMessage(chat, { text: '✨ No active WhatsApp session found to rename.' });
       }
 
       const updated = [];
@@ -1216,27 +1039,23 @@ async function processMessage(sock, m, sessionObj = null) {
       }
 
       return sock.sendMessage(chat, {
-        text: panelMsg('NAME SYNC', [
-          ['New Name', newName],
-          ['Updated', `${updated.length} (${updated.join(', ') || 'None'})`],
-          ['Failed', `${failed.length} (${failed.join(', ') || 'None'})`]
-        ])
+        text: `╔══════════════════════════════╗
+║  🏷️ *𝐍𝐚𝐦𝐞 𝐒𝐲𝐧𝐜 𝐂𝐨𝐦𝐩𝐥𝐞𝐭𝐞*  🏷️  ║
+╚══════════════════════════════╝
+✨ *𝐍𝐞𝐰 𝐍𝐚𝐦𝐞* : *${newName}*
+✅ *𝐔𝐩𝐝𝐚𝐭𝐞𝐝*   : *${updated.length}* (${updated.join(', ') || 'None'})${failed.length ? `\n⚠️ *𝐅𝐚𝐢𝐥𝐞𝐝*    : *${failed.length}* (${failed.join(', ')})` : ''}`
       });
     }
 
     if (cmd === 'leftshadows') {
-      const targetGroup = normalizeJid(gcTargets.get(senderNum) || (isGroup ? chat : null));
+      const targetGroup = gcTargets.get(senderNum) || (isGroup ? chat : null);
       if (!targetGroup || !String(targetGroup).endsWith('@g.us')) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}startgc [ms] <link>`]])
-        });
+        return sock.sendMessage(chat, { text: `✨ Use in a group or bind GC via \`${PREFIX}startgc [ms] <link>\`` });
       }
 
       const connectedShadows = botManager.commandBus.getConnectedBots();
       if (!connectedShadows.length) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('SHADOW LEAVE', [['Status', 'No connected shadows']])
-        });
+        return sock.sendMessage(chat, { text: '📭 No connected shadow bots found.' });
       }
 
       const leftList = [];
@@ -1249,150 +1068,112 @@ async function processMessage(sock, m, sessionObj = null) {
       }
 
       return sock.sendMessage(chat, {
-        text: panelMsg('SHADOWS LEFT GC', [
-          ['Group', targetGroup],
-          ['Left', `${leftList.length} (${leftList.join(', ') || 'None'})`]
-        ])
+        text: `╔══════════════════════════════╗
+║  🚪 *𝐒𝐡𝐚𝐝𝐨𝐰𝐬 𝐋𝐞𝐟𝐭 𝐆𝐂*  🚪  ║
+╚══════════════════════════════╝
+🌐 *𝐆𝐫𝐨𝐮𝐩* : \`${targetGroup}\`
+🤖 *𝐋𝐞𝐟𝐭*  : *${leftList.length}* (${leftList.join(', ') || 'None'})`
       });
     }
 
     if (cmd === 'leftshadow') {
       const query = args[0];
       if (!query) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}leftshadow <number / BOT1>`]])
-        });
+        return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}leftshadow <number / BOT1>\`` });
       }
 
-      const targetGroup = normalizeJid(gcTargets.get(senderNum) || (isGroup ? chat : null));
+      const targetGroup = gcTargets.get(senderNum) || (isGroup ? chat : null);
       if (!targetGroup || !String(targetGroup).endsWith('@g.us')) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}startgc [ms] <link>`]])
-        });
+        return sock.sendMessage(chat, { text: `✨ Use in a group or bind GC via \`${PREFIX}startgc [ms] <link>\`` });
       }
 
       const targetBot = botManager.findBot(query);
       if (!targetBot || !targetBot.sock) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('SHADOW LEAVE', [['Error', `Not found: ${query}`]])
-        });
+        return sock.sendMessage(chat, { text: `✨ Shadow bot not found for \`${query}\`.` });
       }
 
       try {
         await targetBot.sock.groupLeave(targetGroup);
         return sock.sendMessage(chat, {
-          text: panelMsg('SHADOW LEFT GC', [
-            ['Bot', `${targetBot.botId} (+${targetBot.phoneNumber})`],
-            ['Group', targetGroup]
-          ])
+          text: `🚪 *𝐒𝐡𝐚𝐝𝐨𝐰 𝐋𝐞𝐟𝐭 𝐆𝐂*\n🤖 *𝐁𝐨𝐭*   : *${targetBot.botId}* (+${targetBot.phoneNumber})\n🌐 *𝐆𝐫𝐨𝐮𝐩* : \`${targetGroup}\``
         });
       } catch (e) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('SHADOW LEAVE', [['Error', e.message]])
-        });
+        return sock.sendMessage(chat, { text: `✨ Failed to leave group: ${e.message}` });
       }
     }
 
     if (cmd === 'pre') {
       if (!canSelfControl && !isOwnerSender) return;
       const p = args[0];
-      if (!p || p.length > 3) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}pre <symbol>`]])
-        });
-      }
+      if (!p || p.length > 3) return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}pre <symbol>\`` });
       savePrefix(p);
       sysLog('CONF', `Prefix set to "${p}"`);
-      return sock.sendMessage(chat, {
-        text: panelMsg('PREFIX UPDATED', [['Prefix', p]])
-      });
+      return sock.sendMessage(chat, { text: `✨ 𝐏𝐫𝐞𝐟𝐢𝐱 𝐮𝐩𝐝𝐚𝐭𝐞𝐝 𝐭𝐨: *${p}*` });
     }
-    if (cmd === 'prefix') {
-      return sock.sendMessage(chat, {
-        text: panelMsg('PREFIX', [['Current', PREFIX]])
-      });
-    }
+    if (cmd === 'prefix') return sock.sendMessage(chat, { text: `✨ 𝐂𝐮𝐫𝐫𝐞𝐧𝐭 𝐏𝐫𝐞𝐟𝐢𝐱: *${PREFIX}*` });
 
     if (cmd === 'crown' || cmd === 'rmcrown') {
       if (!canSelfControl && !isOwnerSender) return;
       let targetJid = null;
       const ctx = m.message.extendedTextMessage?.contextInfo;
-      if (ctx?.participant) targetJid = normalizeJid(ctx.participant) || ctx.participant;
-      else if (ctx?.mentionedJid?.[0]) targetJid = normalizeJid(ctx.mentionedJid[0]) || ctx.mentionedJid[0];
+      if (ctx?.participant) targetJid = ctx.participant;
+      else if (ctx?.mentionedJid?.[0]) targetJid = ctx.mentionedJid[0];
       else if (args[0]) targetJid = normalizeJid(args[0]);
-      if (!targetJid) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Target', 'Reply, tag, or pass JID/number']])
-        });
-      }
+      if (!targetJid) return sock.sendMessage(chat, { text: '✨ Reply, tag, or pass JID/number.' });
       const num = jidKey(targetJid);
       if (cmd === 'crown') {
         SUDO.add(num); saveSudo(SUDO);
-        return sock.sendMessage(chat, {
-          text: panelMsg('CROWN ADDED', [['User', `@${num}`]]),
-          mentions: [targetJid]
-        });
+        return sock.sendMessage(chat, { text: `👑 𝐂𝐫𝐨𝐰𝐧 𝐚𝐝𝐝𝐞𝐝: @${num}`, mentions: [targetJid] });
       } else {
         SUDO.delete(num); saveSudo(SUDO);
-        return sock.sendMessage(chat, {
-          text: panelMsg('CROWN REMOVED', [['User', `@${num}`]]),
-          mentions: [targetJid]
-        });
+        return sock.sendMessage(chat, { text: `🔓 𝐂𝐫𝐨𝐰𝐧 𝐫𝐞𝐦𝐨𝐯𝐞𝐝: @${num}`, mentions: [targetJid] });
       }
     }
 
     if (cmd === 'getjid') {
       const ctx = m.message.extendedTextMessage?.contextInfo;
-      const rawUserJid = ctx?.participant || ctx?.mentionedJid?.[0] || normalizeJid(args[0]) || sender;
-      const targetUserJid = normalizeJid(rawUserJid) || rawUserJid;
-      const boundGc = gcTargets.get(senderNum);
-      const rows = [['Chat JID', chat]];
-      if (boundGc) rows.push(['Bound GC', boundGc]);
-      rows.push(['User JID', targetUserJid]);
-      return sock.sendMessage(chat, { text: panelMsg('JID INFO', rows) });
+      const targetUserJid = ctx?.participant || ctx?.mentionedJid?.[0] || normalizeJid(args[0]) || sender;
+      return sock.sendMessage(chat, {
+        text: `╔══════════════════════════════╗
+║  🆔 *𝐉𝐈𝐃 𝐈𝐧𝐟𝐨𝐫𝐦𝐚𝐭𝐢𝐨𝐧*  🆔  ║
+╚══════════════════════════════╝
+💬 *𝐂𝐡𝐚𝐭 𝐉𝐈𝐃* : \`${chat}\`
+👤 *𝐔𝐬𝐞𝐫 𝐉𝐈𝐃* : \`${targetUserJid}\``
+      });
     }
 
     if (cmd === 'hadd') {
       let incoming = [];
       const ctx = m.message.extendedTextMessage?.contextInfo;
-      if (ctx?.mentionedJid?.length) {
-        incoming.push(...ctx.mentionedJid.map(j => normalizeJid(j) || j));
-      }
-      if (ctx?.participant && !ctx?.mentionedJid?.length && !args.length) {
-        incoming.push(normalizeJid(ctx.participant) || ctx.participant);
-      }
+      if (ctx?.mentionedJid?.length) incoming.push(...ctx.mentionedJid);
+      if (ctx?.participant && !ctx?.mentionedJid?.length && !args.length) incoming.push(ctx.participant);
       for (const a of args) {
         const j = normalizeJid(a);
         if (j) incoming.push(j);
       }
-      incoming = incoming.filter(Boolean);
       if (!incoming.length) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}hadd <@user / JID / number>`]])
-        });
+        return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}hadd <@user / JID / number>\`` });
       }
-      const targetKey = normalizeJid(gcTargets.get(senderNum) || chat) || chat;
+      const targetKey = gcTargets.get(senderNum) || chat;
       const existing = htrTargets.get(targetKey) || [];
       const merged = [...new Map([...existing, ...incoming].map(j => [jidKey(j), j])).values()];
       htrTargets.set(targetKey, merged);
       const { tags, mentions } = formatTargetMentions(merged);
       return sock.sendMessage(chat, {
-        text: panelMsg(`TARGETS LOCKED (${merged.length})`, [
-          ['Group', targetKey],
-          ['Targets', tags]
-        ]),
+        text: `╔══════════════════════════════╗
+║  🎯 *𝐓𝐚𝐫𝐠𝐞𝐭𝐬 𝐋𝐨𝐜𝐤𝐞𝐝 (${merged.length})*  🎯  ║
+╚══════════════════════════════╝
+🌐 *𝐆𝐂*      : \`${targetKey}\`
+👥 *𝐓𝐚𝐫𝐠𝐞𝐭𝐬* : ${tags}
+🆔 *𝐉𝐈𝐃𝐬*    : ${merged.map(j => `\`${j}\``).join(', ')}`,
         mentions
       });
     }
 
     if (cmd === 'hrm') {
-      const targetKey = normalizeJid(gcTargets.get(senderNum) || chat) || chat;
+      const targetKey = gcTargets.get(senderNum) || chat;
       const currentList = htrTargets.get(targetKey) || [];
-      if (!currentList.length) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('TARGETS', [['Status', 'No targets locked']])
-        });
-      }
+      if (!currentList.length) return sock.sendMessage(chat, { text: '✨ No targets locked right now.' });
 
       let toRemoveKeys = new Set();
       const ctx = m.message.extendedTextMessage?.contextInfo;
@@ -1409,9 +1190,7 @@ async function processMessage(sock, m, sessionObj = null) {
       }
 
       if (!toRemoveKeys.size) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}hrm <@user / JID / number>`]])
-        });
+        return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}hrm <@user / JID / number>\`` });
       }
 
       const remaining = currentList.filter(j => !toRemoveKeys.has(jidKey(j)));
@@ -1423,10 +1202,7 @@ async function processMessage(sock, m, sessionObj = null) {
 
       const { mentions } = formatTargetMentions(remaining);
       return sock.sendMessage(chat, {
-        text: panelMsg('TARGET UNLOCKED', [
-          ['Removed', [...toRemoveKeys].join(', ')],
-          ['Remaining', `${remaining.length}`]
-        ]),
+        text: `🗑️ *𝐓𝐚𝐫𝐠𝐞𝐭 𝐔𝐧𝐥𝐨𝐜𝐤𝐞𝐝*\n❌ *𝐑𝐞𝐦𝐨𝐯𝐞𝐝*   : ${[...toRemoveKeys].join(', ')}\n📌 *𝐑𝐞𝐦𝐚𝐢𝐧𝐢𝐧𝐠* : *${remaining.length}*`,
         mentions
       });
     }
@@ -1435,7 +1211,7 @@ async function processMessage(sock, m, sessionObj = null) {
       let msArg = null;
       let linkArg = '';
       for (const a of args) {
-        if (/chat\.whatsapp\.com\/([A-Za-z0-9_-]+)/.test(a)) {
+        if (/chat\.whatsapp\.com\/([A-Za-z0-9]+)/.test(a)) {
           linkArg = a;
         } else if (/^\d+$/.test(a) && parseInt(a, 10) >= MIN_SAFE_DELAY_MS) {
           msArg = parseInt(a, 10);
@@ -1446,67 +1222,60 @@ async function processMessage(sock, m, sessionObj = null) {
         gcDelays.set(senderNum, msArg);
       }
 
-      const match = linkArg.match(/chat\.whatsapp\.com\/([A-Za-z0-9_-]+)/);
+      const match = linkArg.match(/chat\.whatsapp\.com\/([A-Za-z0-9]+)/);
       if (!match) {
         if (isGroup) {
           gcTargets.set(senderNum, chat);
           const activeMs = gcDelays.get(senderNum) || DEFAULT_LOOP_DELAY_MS;
           return sock.sendMessage(chat, {
-            text: panelMsg('TARGET GC BOUND', [
-              ['Group', chat],
-              ['Delay', `${activeMs}ms`]
-            ])
+            text: `╔══════════════════════════════╗
+║  🌐 *𝐓𝐚𝐫𝐠𝐞𝐭 𝐆𝐂 𝐒𝐞𝐭*  🌐  ║
+╚══════════════════════════════╝
+🪩 *𝐁𝐨𝐭*    : *${BOT_DISPLAY}*
+💬 *𝐆𝐫𝐨𝐮𝐩*  : Current GC
+⚡ *𝐃𝐞𝐥𝐚𝐲*  : *${activeMs}ms*`
           });
         }
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}startgc [ms>=5000] <group_link>`]])
-        });
+        return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}startgc [ms>=5000] <group_link>\`` });
       }
 
       const inviteCode = match[1];
       let groupJid = null;
-      let groupName = '';
+      let groupName = groupJid;
 
       try {
         const info = await sock.groupGetInviteInfo(inviteCode);
-        groupJid = normalizeJid(info.id) || info.id;
+        groupJid = info.id;
         groupName = info.subject || groupJid;
       } catch {
-        return sock.sendMessage(chat, {
-          text: panelMsg('START GC', [['Error', 'Invalid or expired invite link']])
-        });
+        return sock.sendMessage(chat, { text: '✨ Invalid or expired group invite link.' });
       }
 
       gcTargets.set(senderNum, groupJid);
       const activeMs = gcDelays.get(senderNum) || DEFAULT_LOOP_DELAY_MS;
-      const bannerText = panelMsg('TARGET GC BOUND', [
-        ['Group', groupName],
-        ['JID', groupJid],
-        ['Delay', `${activeMs}ms`]
-      ]);
-
-      try {
-        await sock.sendMessage(groupJid, { text: bannerText });
-      } catch {
-        await sock.sendMessage(chat, {
-          text: `${bannerText}\nNote : Could not post directly in target GC`
-        });
-      }
-      return;
+      return sock.sendMessage(groupJid, {
+        text: `╔══════════════════════════════╗
+║  🌐 *𝐓𝐚𝐫𝐠𝐞𝐭 𝐆𝐂 𝐒𝐞𝐭*  🌐  ║
+╚══════════════════════════════╝
+🪩 *𝐁𝐨𝐭*    : *${BOT_DISPLAY}*
+💬 *𝐆𝐫𝐨𝐮𝐩*  : *${groupName}*
+⚡ *𝐃𝐞𝐥𝐚𝐲*  : *${activeMs}ms*`
+      });
     }
 
     if (cmd === 'stopgc') {
       const boundGc = gcTargets.get(senderNum);
-      const targetGc = normalizeJid(boundGc || chat) || chat;
+      const targetGc = boundGc || chat;
       const stoppedCount = stopLoopsInChat(targetGc);
       if (boundGc) {
         gcTargets.delete(senderNum);
       }
       return sock.sendMessage(chat, {
-        text: panelMsg('GC STOPPED', [
-          ['Group', targetGc],
-          ['Stopped Loops', `${stoppedCount}`]
-        ])
+        text: `╔══════════════════════════════╗
+║  🛑 *𝐆𝐂 𝐒𝐭𝐨𝐩𝐩𝐞𝐝 & 𝐔𝐧𝐛𝐨𝐮𝐧𝐝*  🛑  ║
+╚══════════════════════════════╝
+🌐 *𝐆𝐫𝐨𝐮𝐩*  : \`${targetGc}\`
+⏹️ *𝐒𝐭𝐨𝐩𝐩𝐞𝐝* : *${stoppedCount}* loop(s)`
       });
     }
 
@@ -1517,16 +1286,17 @@ async function processMessage(sock, m, sessionObj = null) {
       const memberCount = meta?.participants?.length || 'N/A';
       const subject = meta?.subject || chat;
       return sock.sendMessage(chat, {
-        text: panelMsg('GROUP OVERVIEW', [
-          ['Name', subject],
-          ['JID', chat],
-          ['Members', `${memberCount}`],
-          ['Anti-Link', mod.antilink],
-          ['Anti-Word', `${mod.antiword ? 'ON' : 'OFF'} (${mod.bannedWords.length})`],
-          ['Anti-Spam', mod.antispam ? 'ON' : 'OFF'],
-          ['Welcome', mod.welcome ? 'ON' : 'OFF'],
-          ['Goodbye', mod.goodbye ? 'ON' : 'OFF']
-        ])
+        text: `╔══════════════════════════════╗
+║  🛡️ *𝐆𝐫𝐨𝐮𝐩 𝐎𝐯𝐞𝐫𝐯𝐢𝐞𝐰*  🛡️  ║
+╚══════════════════════════════╝
+💬 *𝐍𝐚𝐦𝐞*      : *${subject}*
+🆔 *𝐉𝐈𝐃*       : \`${chat}\`
+👥 *𝐌𝐞𝐦𝐛𝐞𝐫𝐬*   : *${memberCount}*
+🔗 *𝐀𝐧𝐭𝐢-𝐋𝐢𝐧𝐤* : \`${mod.antilink}\`
+🔤 *𝐀𝐧𝐭𝐢-𝐖𝐨𝐫𝐝* : \`${mod.antiword ? 'ON' : 'OFF'}\` (${mod.bannedWords.length})
+🌊 *𝐀𝐧𝐭𝐢-𝐒𝐩𝐚𝐦* : \`${mod.antispam ? 'ON' : 'OFF'}\`
+🎉 *𝐖𝐞𝐥𝐜𝐨𝐦𝐞*  : \`${mod.welcome ? 'ON' : 'OFF'}\`
+👋 *𝐆𝐨𝐨𝐝𝐛𝐲𝐞*   : \`${mod.goodbye ? 'ON' : 'OFF'}\``
       });
     }
 
@@ -1534,15 +1304,11 @@ async function processMessage(sock, m, sessionObj = null) {
       const mode = (args[0] || '').toLowerCase();
       const mod = getGroupMod(chat);
       if (!['off', 'delete', 'warn', 'kick'].includes(mode)) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}antilink <off | delete | warn | kick>`]])
-        });
+        return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}antilink <off | delete | warn | kick>\`` });
       }
       mod.antilink = mode;
       saveGcMod();
-      return sock.sendMessage(chat, {
-        text: panelMsg('ANTI LINK', [['Mode', mode.toUpperCase()]])
-      });
+      return sock.sendMessage(chat, { text: `🔗 *𝐀𝐧𝐭𝐢-𝐋𝐢𝐧𝐤* set to: *${mode.toUpperCase()}*` });
     }
 
     if (cmd === 'antiword' && isGroup) {
@@ -1551,136 +1317,92 @@ async function processMessage(sock, m, sessionObj = null) {
       if (sub === 'on' || sub === 'off') {
         mod.antiword = (sub === 'on');
         saveGcMod();
-        return sock.sendMessage(chat, {
-          text: panelMsg('ANTI WORD', [['Status', sub.toUpperCase()]])
-        });
+        return sock.sendMessage(chat, { text: `🔤 *𝐀𝐧𝐭𝐢-𝐖𝐨𝐫𝐝* is now *${sub.toUpperCase()}*` });
       }
       if (sub === 'add') {
         const word = args.slice(1).join(' ').trim().toLowerCase();
-        if (!word) {
-          return sock.sendMessage(chat, {
-            text: panelMsg('USAGE', [['Command', `${PREFIX}antiword add <word>`]])
-          });
-        }
+        if (!word) return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}antiword add <word>\`` });
         if (!mod.bannedWords.includes(word)) mod.bannedWords.push(word);
         mod.antiword = true;
         saveGcMod();
-        return sock.sendMessage(chat, {
-          text: panelMsg('ANTI WORD', [['Added', word], ['Status', 'ON']])
-        });
+        return sock.sendMessage(chat, { text: `🔤 Added banned word: \`${word}\` (Anti-Word ON)` });
       }
       if (sub === 'rm') {
         const word = args.slice(1).join(' ').trim().toLowerCase();
         mod.bannedWords = mod.bannedWords.filter(w => w !== word);
         saveGcMod();
-        return sock.sendMessage(chat, {
-          text: panelMsg('ANTI WORD', [['Removed', word]])
-        });
+        return sock.sendMessage(chat, { text: `🗑️ Removed banned word: \`${word}\`` });
       }
       if (sub === 'list') {
         return sock.sendMessage(chat, {
-          text: panelMsg('BANNED WORDS', [
-            ['Words', mod.bannedWords.length ? mod.bannedWords.join(', ') : 'None']
-          ])
+          text: mod.bannedWords.length
+            ? `🔤 *𝐁𝐚𝐧𝐧𝐞𝐝 𝐖𝐨𝐫𝐝𝐬*: ${mod.bannedWords.map(w => `\`${w}\``).join(', ')}`
+            : '🔤 No banned words added.'
         });
       }
-      return sock.sendMessage(chat, {
-        text: panelMsg('USAGE', [['Command', `${PREFIX}antiword <on | off | add <w> | rm <w> | list>`]])
-      });
+      return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}antiword <on | off | add <w> | rm <w> | list>\`` });
     }
 
     if (cmd === 'antispam' && isGroup) {
       const sub = (args[0] || '').toLowerCase();
       const mod = getGroupMod(chat);
       if (sub !== 'on' && sub !== 'off') {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}antispam <on | off>`]])
-        });
+        return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}antispam <on | off>\`` });
       }
       mod.antispam = (sub === 'on');
       saveGcMod();
-      return sock.sendMessage(chat, {
-        text: panelMsg('ANTI SPAM', [['Status', sub.toUpperCase()]])
-      });
+      return sock.sendMessage(chat, { text: `🌊 *𝐀𝐧𝐭𝐢-𝐒𝐩𝐚𝐦* is now *${sub.toUpperCase()}*` });
     }
 
     if ((cmd === 'welcome' || cmd === 'goodbye') && isGroup) {
       const sub = (args[0] || '').toLowerCase();
       const mod = getGroupMod(chat);
       if (sub !== 'on' && sub !== 'off') {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}${cmd} <on | off>`]])
-        });
+        return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}${cmd} <on | off>\`` });
       }
       mod[cmd] = (sub === 'on');
       saveGcMod();
-      return sock.sendMessage(chat, {
-        text: panelMsg(cmd.toUpperCase(), [['Status', sub.toUpperCase()]])
-      });
+      const icon = cmd === 'welcome' ? '🎉' : '👋';
+      return sock.sendMessage(chat, { text: `${icon} *${cmd.toUpperCase()}* is now *${sub.toUpperCase()}*` });
     }
 
     if ((cmd === 'lockgc' || cmd === 'unlockgc') && isGroup) {
       try {
         await sock.groupSettingUpdate(chat, cmd === 'lockgc' ? 'announcement' : 'not_announcement');
         return sock.sendMessage(chat, {
-          text: panelMsg('GROUP LOCK', [
-            ['State', cmd === 'lockgc' ? 'Locked (Admins Only)' : 'Unlocked (All Members)']
-          ])
+          text: cmd === 'lockgc' ? '🔐 *𝐆𝐫𝐨𝐮𝐩 𝐋𝐨𝐜𝐤𝐞𝐝* (Admins Only)' : '🔓 *𝐆𝐫𝐨𝐮𝐩 𝐔𝐧𝐥𝐨𝐜𝐤𝐞𝐝* (All Members)'
         });
       } catch {
-        return sock.sendMessage(chat, {
-          text: panelMsg('GROUP LOCK', [['Error', 'Permission denied']])
-        });
+        return sock.sendMessage(chat, { text: '✨ Failed to update group lock state (check bot admin rights).' });
       }
     }
 
     if (cmd === 'setname' && isGroup) {
       const newName = args.join(' ').trim();
-      if (!newName) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}setname <new group name>`]])
-        });
-      }
+      if (!newName) return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}setname <new group name>\`` });
       try {
         await sock.groupUpdateSubject(chat, newName);
-        return sock.sendMessage(chat, {
-          text: panelMsg('GROUP NAME UPDATED', [['Name', newName]])
-        });
+        return sock.sendMessage(chat, { text: `✏️ *𝐆𝐫𝐨𝐮𝐩 𝐍𝐚𝐦𝐞 𝐔𝐩𝐝𝐚𝐭𝐞𝐝*: *${newName}*` });
       } catch {
-        return sock.sendMessage(chat, {
-          text: panelMsg('GROUP NAME', [['Error', 'Update failed']])
-        });
+        return sock.sendMessage(chat, { text: '✨ Failed to update group name.' });
       }
     }
 
     if (cmd === 'setdesc' && isGroup) {
       const newDesc = args.join(' ').trim();
-      if (!newDesc) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}setdesc <new description>`]])
-        });
-      }
+      if (!newDesc) return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}setdesc <new description>\`` });
       try {
         await sock.groupUpdateDescription(chat, newDesc);
-        return sock.sendMessage(chat, {
-          text: panelMsg('GROUP DESC UPDATED', [['Status', 'Saved']])
-        });
+        return sock.sendMessage(chat, { text: '📝 *𝐆𝐫𝐨𝐮𝐩 𝐃𝐞𝐬𝐜𝐫𝐢𝐩𝐭𝐢𝐨𝐧 𝐔𝐩𝐝𝐚𝐭𝐞𝐝*' });
       } catch {
-        return sock.sendMessage(chat, {
-          text: panelMsg('GROUP DESC', [['Error', 'Update failed']])
-        });
+        return sock.sendMessage(chat, { text: '✨ Failed to update group description.' });
       }
     }
 
     if ((cmd === 'warn' || cmd === 'unwarn') && isGroup) {
       const ctx = m.message.extendedTextMessage?.contextInfo;
-      const rawTarget = ctx?.participant || ctx?.mentionedJid?.[0] || normalizeJid(args[0]);
-      const target = normalizeJid(rawTarget) || rawTarget;
-      if (!target) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}${cmd} <reply/tag/JID>`]])
-        });
-      }
+      const target = ctx?.participant || ctx?.mentionedJid?.[0] || normalizeJid(args[0]);
+      if (!target) return sock.sendMessage(chat, { text: `✨ Reply, tag, or pass JID + \`${PREFIX}${cmd}\`` });
       const mod = getGroupMod(chat);
       const key = jidKey(target);
       if (cmd === 'warn') {
@@ -1689,10 +1411,7 @@ async function processMessage(sock, m, sessionObj = null) {
       } else {
         mod.warns[key] = 0;
         saveGcMod();
-        return sock.sendMessage(chat, {
-          text: panelMsg('WARNINGS CLEARED', [['User', `@${key}`]]),
-          mentions: [target]
-        });
+        return sock.sendMessage(chat, { text: `✅ *𝐖𝐚𝐫𝐧𝐢𝐧𝐠𝐬 𝐂𝐥𝐞𝐚𝐫𝐞𝐝* for @${key}`, mentions: [target] });
       }
       return;
     }
@@ -1704,51 +1423,115 @@ async function processMessage(sock, m, sessionObj = null) {
           await sock.sendMessage(chat, {
             delete: {
               remoteJid: chat,
-              fromMe: jidKey(ctx.participant) === botNumber,
+              fromMe: ctx.participant === sock.user?.id,
               id: ctx.stanzaId,
               participant: ctx.participant
             }
           });
-          return sock.sendMessage(chat, {
-            text: panelMsg('PURGE', [['Status', 'Deleted']])
-          });
+          return sock.sendMessage(chat, { text: '🧹 *𝐌𝐞𝐬𝐬𝐚𝐠𝐞 𝐏𝐮𝐫𝐠𝐞𝐝*' });
         } catch {
-          return sock.sendMessage(chat, {
-            text: panelMsg('PURGE', [['Error', 'Unable to delete message']])
-          });
+          return sock.sendMessage(chat, { text: '✨ Unable to purge that message.' });
         }
       }
-      return sock.sendMessage(chat, {
-        text: panelMsg('USAGE', [['Command', `Reply to a message with ${PREFIX}purge`]])
-      });
+      return sock.sendMessage(chat, { text: `✨ Reply to a message with \`${PREFIX}purge\` to delete it.` });
     }
 
     if (cmd === 'menu' || cmd === 'help') {
       const totalOnline = getAllActiveSocks().length;
-      return sock.sendMessage(chat, {
-        text: panelMsg('COMMAND INDEX', [
-          ['System', `${BOT_DISPLAY} (${ENGINE_TAG})`],
-          ['Prefix', PREFIX],
-          ['Bots Online', `${totalOnline}`],
-          ['Owner / GC', `claim owner, ${PREFIX}selfkill, ${PREFIX}pre, ${PREFIX}crown, ${PREFIX}getjid, ${PREFIX}hadd, ${PREFIX}hrm, ${PREFIX}startgc, ${PREFIX}stopgc, ${PREFIX}delay`],
-          ['Group Guard', `${PREFIX}gcinfo, ${PREFIX}antilink, ${PREFIX}antiword, ${PREFIX}antispam, ${PREFIX}welcome, ${PREFIX}goodbye, ${PREFIX}lockgc, ${PREFIX}unlockgc, ${PREFIX}setname, ${PREFIX}setdesc, ${PREFIX}warn, ${PREFIX}unwarn, ${PREFIX}purge, ${PREFIX}add, ${PREFIX}kick, ${PREFIX}promote, ${PREFIX}demote, ${PREFIX}detain, ${PREFIX}undetain`],
-          ['Shadows', `${PREFIX}arise, ${PREFIX}shadows, ${PREFIX}delbot, ${PREFIX}release, ${PREFIX}rmrelease, ${PREFIX}nbname, ${PREFIX}leftshadows, ${PREFIX}leftshadow`],
-          ['Loops', `${PREFIX}nika, ${PREFIX}nikastop, ${PREFIX}nte start, ${PREFIX}ntestop, ${PREFIX}xsstart, ${PREFIX}xsstop, ${PREFIX}tgsstart, ${PREFIX}tgsstop, ${PREFIX}hakistart, ${PREFIX}hakistop, ${PREFIX}csstart, ${PREFIX}csstop, ${PREFIX}godnc, ${PREFIX}godncstop, ${PREFIX}ultradesc, ${PREFIX}ultradescstop, ${PREFIX}uniquespm, ${PREFIX}uniquespmstop, ${PREFIX}xd, ${PREFIX}xdstop, ${PREFIX}kid, ${PREFIX}kidstop, ${PREFIX}park, ${PREFIX}parkstop`],
-          ['Traps & Utils', `${PREFIX}sv, ${PREFIX}svstop, ${PREFIX}swipe, ${PREFIX}swipestop, ${PREFIX}sticker, ${PREFIX}check, ${PREFIX}active, ${PREFIX}freeze`]
-        ])
+      return sock.sendMessage(chat, { text:
+`╔════════════════════════════════════╗
+║  🪩 *${BOT_DISPLAY}*  🪩  ║
+║  ✨ 𝐏𝐫𝐞𝐟𝐢𝐱: *${PREFIX}*  •  🤖 𝐎𝐧𝐥𝐢𝐧𝐞: *${totalOnline}*   ║
+╚════════════════════════════════════╝
+
+*👑 𝐎𝐖𝐍𝐄𝐑, 𝐉𝐈𝐃 & 𝐓𝐀𝐑𝐆𝐄𝐓 𝐂𝐎𝐍𝐓𝐑𝐎𝐋*
+
+• \`claim owner\` — Claim owner access in DM
+• \`${PREFIX}selfkill\` — Release owner access in DM
+• \`${PREFIX}pre <sym>\` — Change command prefix
+• \`${PREFIX}crown / ${PREFIX}rmcrown\` — Add or remove sudo user
+• \`${PREFIX}getjid\` — Get chat JID & target user JID
+• \`${PREFIX}hadd <@user/JID/num>\` — Lock targets for loops
+• \`${PREFIX}hrm <@user/JID/num>\` — Remove locked targets
+• \`${PREFIX}startgc [ms>=5000] <link>\` — Bind target GC & safe delay
+• \`${PREFIX}stopgc\` — Stop GC loops & unbind target GC
+• \`${PREFIX}delay <ms>=${MIN_SAFE_DELAY_MS}\` — Update running & saved delay
+
+
+*🛡️ 𝐆𝐑𝐎𝐔𝐏 𝐌𝐀𝐍𝐀𝐆𝐄𝐌𝐄𝐍𝐓 & 𝐆𝐔𝐀𝐑𝐃*
+
+• \`${PREFIX}gcinfo\` — Group JID, members & guard states
+• \`${PREFIX}antilink <off/delete/warn/kick>\` — Link guard
+• \`${PREFIX}antiword <on/off/add/rm/list>\` — Word filter
+• \`${PREFIX}antispam <on/off>\` — Flood protection
+• \`${PREFIX}welcome <on/off>\` / \`${PREFIX}goodbye <on/off>\` — Join/leave alerts
+• \`${PREFIX}lockgc\` / \`${PREFIX}unlockgc\` — Lock or unlock GC chat
+• \`${PREFIX}setname <name>\` / \`${PREFIX}setdesc <text>\` — Edit GC details
+• \`${PREFIX}warn [reason]\` / \`${PREFIX}unwarn\` — Warn & auto-kick (3/3)
+• \`${PREFIX}purge\` — Delete replied message
+• \`${PREFIX}add <num>\` / \`${PREFIX}kick\` — Add or remove member
+• \`${PREFIX}promote\` / \`${PREFIX}demote\` — Admin role controls
+• \`${PREFIX}detain\` / \`${PREFIX}undetain\` — Auto-delete user msgs
+
+
+*🤖 𝐒𝐇𝐀𝐃𝐎𝐖 𝐁𝐎𝐓𝐒 & 𝐍𝐀𝐌𝐄 𝐒𝐘𝐍𝐂*
+
+• \`${PREFIX}arise <num>\` — Pair & add shadow bot
+• \`${PREFIX}shadowlist / ${PREFIX}shadows\` — List shadow bots
+• \`${PREFIX}delbot <BOT1/num>\` — Delete shadow bot
+• \`${PREFIX}release / ${PREFIX}rmrelease <bot>\` — Toggle self-control
+• \`${PREFIX}nbname <name>\` — Update profile name (all numbers or solo bot)
+• \`${PREFIX}leftshadows\` — Leave GC with all shadow bots
+• \`${PREFIX}leftshadow <num/BOT1>\` — Leave GC with specific shadow bot
+
+
+*⚡ 𝐓𝐀𝐆 & 𝐌𝐄𝐃𝐈𝐀 𝐋𝐎𝐎𝐏𝐒*
+
+• \`${PREFIX}nika [ms] [target]\` / \`${PREFIX}nikastop\` — Nika tag loop (default 9s)
+• \`${PREFIX}nteadd / ${PREFIX}ntetxtlist / ${PREFIX}ntetextrm / ${PREFIX}nteclear\` — NTE pool
+• \`${PREFIX}nte start [ms] [target]\` / \`${PREFIX}ntestop\` — NTE tag loop (default 9s)
+• \`${PREFIX}xsadd / ${PREFIX}xstxtlist / ${PREFIX}xstextrm / ${PREFIX}xsclear\` — XS media pool
+• \`${PREFIX}xsstart [ms] [target]\` / \`${PREFIX}xsstop\` — XS media loop (default 12s)
+
+
+*🔥 𝐂𝐎𝐔𝐍𝐓𝐄𝐑 & 𝐅𝐋𝐎𝐎𝐃 𝐋𝐎𝐎𝐏𝐒*
+
+• \`${PREFIX}tgsadd / ${PREFIX}tgstxtlist / ${PREFIX}tgstextrm / ${PREFIX}tgsaddemj / ${PREFIX}tgsclear\` — TGS pool
+• \`${PREFIX}tgsstart [ms] [target]\` / \`${PREFIX}tgsstop\` — TGS counter loop (default 12s)
+• \`${PREFIX}hakiadd / ${PREFIX}hakitxtlist / ${PREFIX}hakitextrm / ${PREFIX}hakiaddemj / ${PREFIX}hakiclear\` — Haki pool
+• \`${PREFIX}hakistart [ms]\` / \`${PREFIX}hakistop\` — Haki counter loop (default 12s)
+• \`${PREFIX}csadd / ${PREFIX}cstxtlist / ${PREFIX}cstextrm / ${PREFIX}csclear\` — CS pool
+• \`${PREFIX}csstart [ms]\` / \`${PREFIX}csstop\` — CS loop (default 9s)
+
+
+*🪩 𝐌𝐎𝐃𝐄 & 𝐍𝐀𝐌𝐄 𝐋𝐎𝐎𝐏𝐒*
+
+• \`${PREFIX}godnc <1-5> <ms> <name>\` / \`${PREFIX}godncstop\` — 5-mode loop (default 12s)
+• \`${PREFIX}ultradesc <ms> <name>\` / \`${PREFIX}ultradescstop\` — Label loop (default 9s)
+• \`${PREFIX}uniquespm <1/2/3> <ms> <name>\` / \`${PREFIX}uniquespmstop\` — 3-mode batch loop (default 12s)
+• \`${PREFIX}xd [ms]\` / \`${PREFIX}xdstop\` — XD loop (default 9s)
+• \`${PREFIX}kid [ms]\` / \`${PREFIX}kidstop\` — Kid loop (default 9s)
+• \`${PREFIX}park [ms]\` / \`${PREFIX}parkstop\` — Park loop (default 15s)
+
+
+*🎯 𝐓𝐑𝐀𝐏𝐒 & 𝐀𝐔𝐓𝐎-𝐑𝐄𝐏𝐋𝐘*
+
+• \`${PREFIX}sv [reply/JID]\` / \`${PREFIX}svstop\` — Reply-only trap on target
+• \`${PREFIX}swipe [ms] [target]\` / \`${PREFIX}swipestop\` — Loop (default 12s) + auto-reply
+
+
+*💎 𝐔𝐓𝐈𝐋𝐈𝐓𝐈𝐄𝐒 & 𝐒𝐘𝐒𝐓𝐄𝐌*
+
+• \`${PREFIX}sticker / ${PREFIX}s [audio/quote]\` — Audio sticker or quote
+• \`${PREFIX}check\` — Ping check
+• \`${PREFIX}active\` — Active loops & bots
+• \`${PREFIX}freeze\` — Stop all loops & detentions`
       });
     }
 
     if (cmd === 'check') {
       const s = Date.now();
-      return sock.sendMessage(chat, {
-        text: panelMsg('SYSTEM PING', [
-          ['System', BOT_DISPLAY],
-          ['Latency', `${Date.now() - s}ms`],
-          ['Bots Online', `${getAllActiveSocks().length}`],
-          ['Prefix', PREFIX]
-        ])
-      });
+      return sock.sendMessage(chat, { text: `⚡ *${BOT_DISPLAY}* • 𝐏𝐢𝐧𝐠: *${Date.now() - s}ms*` });
     }
 
     if (cmd === 'sticker' || cmd === 's') {
@@ -1781,264 +1564,157 @@ async function processMessage(sock, m, sessionObj = null) {
             ptt: Boolean(audioMsg.ptt)
           }, { quoted: m });
         } catch (err) {
-          return sock.sendMessage(chat, {
-            text: panelMsg('AUDIO ERROR', [['Detail', err.message]])
-          });
+          return sock.sendMessage(chat, { text: '✨ Audio sticker error: ' + err.message });
         }
       }
 
       const quotedText = quoted?.conversation || quoted?.extendedTextMessage?.text || '';
-      const quote = args.join(' ') || quotedText || 'Stay sharp and move clean.';
-      return sock.sendMessage(chat, {
-        text: panelMsg('QUOTE', [['Text', quote]])
-      });
+      const quote = args.join(' ') || quotedText || 'Stay sharp, move smart, and own the moment.';
+      const stickerText = `╔══════════════════════════════╗\n║  💎 *${BOT_DISPLAY}*  💎  ║\n╚══════════════════════════════╝\n\n"${quote}"\n\n✨ ${getFreshTagline()}`;
+      return sock.sendMessage(chat, { text: stickerText });
     }
 
     if (cmd === 'add' && isGroup) {
       const num = normalizeNum(args[0]);
-      if (!num) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}add 91xxxxxxxxxx`]])
-        });
-      }
-      const jid = `${num}@s.whatsapp.net`;
+      if (!num) return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}add 91xxxxxxxxxx\`` });
       try {
-        await sock.groupParticipantsUpdate(chat, [jid], 'add');
-        return sock.sendMessage(chat, {
-          text: panelMsg('MEMBER ADDED', [['User', `@${num}`]]),
-          mentions: [jid]
-        });
-      } catch {
-        return sock.sendMessage(chat, {
-          text: panelMsg('MEMBER ADD', [['Error', 'Unable to add member']])
-        });
-      }
+        await sock.groupParticipantsUpdate(chat, [num + '@s.whatsapp.net'], 'add');
+        return sock.sendMessage(chat, { text: `➕ 𝐀𝐝𝐝𝐞𝐝 @${num}`, mentions: [num + '@s.whatsapp.net'] });
+      } catch { return sock.sendMessage(chat, { text: '✨ Unable to add member.' }); }
     }
 
     if (cmd === 'kick' && isGroup) {
       let target = null;
       const ctx = m.message.extendedTextMessage?.contextInfo;
-      if (ctx?.participant) target = normalizeJid(ctx.participant) || ctx.participant;
-      else if (ctx?.mentionedJid?.[0]) target = normalizeJid(ctx.mentionedJid[0]) || ctx.mentionedJid[0];
+      if (ctx?.participant) target = ctx.participant;
+      else if (ctx?.mentionedJid?.[0]) target = ctx.mentionedJid[0];
       else if (args[0]) target = normalizeJid(args[0]);
-      if (!target) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Target', 'Reply, tag, or pass JID/number']])
-        });
-      }
+      if (!target) return sock.sendMessage(chat, { text: '✨ Reply, tag, or pass JID/number.' });
       try {
         await sock.groupParticipantsUpdate(chat, [target], 'remove');
-        return sock.sendMessage(chat, {
-          text: panelMsg('MEMBER KICKED', [['User', `@${jidKey(target)}`]]),
-          mentions: [target]
-        });
-      } catch {
-        return sock.sendMessage(chat, {
-          text: panelMsg('MEMBER KICK', [['Error', 'Unable to kick member']])
-        });
-      }
+        return sock.sendMessage(chat, { text: `🥾 𝐊𝐢𝐜𝐤𝐞𝐝 @${jidKey(target)}`, mentions: [target] });
+      } catch { return sock.sendMessage(chat, { text: '✨ Unable to kick member.' }); }
     }
 
     if (cmd === 'promote' && isGroup) {
       let target = null;
       const ctx = m.message.extendedTextMessage?.contextInfo;
-      if (ctx?.participant) target = normalizeJid(ctx.participant) || ctx.participant;
-      else if (ctx?.mentionedJid?.[0]) target = normalizeJid(ctx.mentionedJid[0]) || ctx.mentionedJid[0];
+      if (ctx?.participant) target = ctx.participant;
+      else if (ctx?.mentionedJid?.[0]) target = ctx.mentionedJid[0];
       else if (args[0]) target = normalizeJid(args[0]);
-      if (!target) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Target', 'Reply, tag, or pass JID/number']])
-        });
-      }
+      if (!target) return sock.sendMessage(chat, { text: '✨ Reply, tag, or pass JID/number.' });
       try {
         await sock.groupParticipantsUpdate(chat, [target], 'promote');
-        return sock.sendMessage(chat, {
-          text: panelMsg('PROMOTED', [['User', `@${jidKey(target)}`]]),
-          mentions: [target]
-        });
-      } catch {
-        return sock.sendMessage(chat, {
-          text: panelMsg('PROMOTE', [['Error', 'Unable to promote']])
-        });
-      }
+        return sock.sendMessage(chat, { text: `⬆️ 𝐏𝐫𝐨𝐦𝐨𝐭𝐞𝐝 @${jidKey(target)}`, mentions: [target] });
+      } catch { return sock.sendMessage(chat, { text: '✨ Unable to promote.' }); }
     }
 
     if (cmd === 'demote' && isGroup) {
       let target = null;
       const ctx = m.message.extendedTextMessage?.contextInfo;
-      if (ctx?.participant) target = normalizeJid(ctx.participant) || ctx.participant;
-      else if (ctx?.mentionedJid?.[0]) target = normalizeJid(ctx.mentionedJid[0]) || ctx.mentionedJid[0];
+      if (ctx?.participant) target = ctx.participant;
+      else if (ctx?.mentionedJid?.[0]) target = ctx.mentionedJid[0];
       else if (args[0]) target = normalizeJid(args[0]);
-      if (!target) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Target', 'Reply, tag, or pass JID/number']])
-        });
-      }
+      if (!target) return sock.sendMessage(chat, { text: '✨ Reply, tag, or pass JID/number.' });
       try {
         await sock.groupParticipantsUpdate(chat, [target], 'demote');
-        return sock.sendMessage(chat, {
-          text: panelMsg('DEMOTED', [['User', `@${jidKey(target)}`]]),
-          mentions: [target]
-        });
-      } catch {
-        return sock.sendMessage(chat, {
-          text: panelMsg('DEMOTE', [['Error', 'Unable to demote']])
-        });
-      }
+        return sock.sendMessage(chat, { text: `⬇️ 𝐃𝐞𝐦𝐨𝐭𝐞𝐝 @${jidKey(target)}`, mentions: [target] });
+      } catch { return sock.sendMessage(chat, { text: '✨ Unable to demote.' }); }
     }
 
     if (cmd === 'detain') {
       let targetJid = null;
       const ctx = m.message.extendedTextMessage?.contextInfo;
-      if (ctx?.participant) targetJid = normalizeJid(ctx.participant) || ctx.participant;
-      else if (ctx?.mentionedJid?.[0]) targetJid = normalizeJid(ctx.mentionedJid[0]) || ctx.mentionedJid[0];
+      if (ctx?.participant) targetJid = ctx.participant;
+      else if (ctx?.mentionedJid?.[0]) targetJid = ctx.mentionedJid[0];
       else if (args[0]) targetJid = normalizeJid(args[0]);
-      if (!targetJid) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Target', 'Reply, tag, or pass JID/number']])
-        });
-      }
+      if (!targetJid) return sock.sendMessage(chat, { text: '✨ Reply, tag, or pass JID/number.' });
       detainedUsers.add(targetJid);
       detainedUsers.add(jidKey(targetJid));
-      return sock.sendMessage(chat, {
-        text: panelMsg('DETAINED', [['User', `@${jidKey(targetJid)}`]]),
-        mentions: [targetJid]
-      });
+      return sock.sendMessage(chat, { text: `🔒 𝐃𝐞𝐭𝐚𝐢𝐧𝐞𝐝 @${jidKey(targetJid)}`, mentions: [targetJid] });
     }
     if (cmd === 'undetain') {
       let targetJid = null;
       const ctx = m.message.extendedTextMessage?.contextInfo;
-      if (ctx?.participant) targetJid = normalizeJid(ctx.participant) || ctx.participant;
-      else if (ctx?.mentionedJid?.[0]) targetJid = normalizeJid(ctx.mentionedJid[0]) || ctx.mentionedJid[0];
+      if (ctx?.participant) targetJid = ctx.participant;
+      else if (ctx?.mentionedJid?.[0]) targetJid = ctx.mentionedJid[0];
       else if (args[0]) targetJid = normalizeJid(args[0]);
-      if (!targetJid) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Target', 'Reply, tag, or pass JID/number']])
-        });
-      }
+      if (!targetJid) return sock.sendMessage(chat, { text: '✨ Reply, tag, or pass JID/number.' });
       detainedUsers.delete(targetJid);
       detainedUsers.delete(jidKey(targetJid));
-      return sock.sendMessage(chat, {
-        text: panelMsg('UNDETAINED', [['User', `@${jidKey(targetJid)}`]]),
-        mentions: [targetJid]
-      });
+      return sock.sendMessage(chat, { text: `🔓 𝐔𝐧𝐝𝐞𝐭𝐚𝐢𝐧𝐞𝐝 @${jidKey(targetJid)}`, mentions: [targetJid] });
     }
 
     if (cmd === 'arise') {
       const num = normalizeNum(args[0]);
-      if (!num || num.length < 10) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}arise 91xxxxxxxxxx`]])
-        });
-      }
+      if (!num || num.length < 10) return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}arise 91xxxxxxxxxx\`` });
       const res = await botManager.addBot(num, chat);
       return sock.sendMessage(chat, { text: res });
     }
     if (cmd === 'shadowlist' || cmd === 'shadows') {
       const bots = botManager.commandBus.getAllBots();
-      if (!bots.length) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('SHADOWS', [['Status', 'No shadow bots']])
-        });
-      }
-      const rows = bots.map(b => [b.botId, `${b.connected ? 'Online' : 'Offline'} (+${b.phoneNumber})`]);
-      return sock.sendMessage(chat, { text: panelMsg(`SHADOWS (${bots.length})`, rows) });
+      if (!bots.length) return sock.sendMessage(chat, { text: '📭 No bots added yet.' });
+      let t = `╔══════════════════════════════╗\n║  🤖 *𝐒𝐡𝐚𝐝𝐨𝐰 𝐁𝐨𝐭𝐬 (${bots.length})*  🤖  ║\n╚══════════════════════════════╝\n`;
+      bots.forEach(b => t += `✦ ${b.connected ? '🟢' : '🔴'} *${b.botId}* ➔ +${b.phoneNumber}\n`);
+      return sock.sendMessage(chat, { text: t.trim() });
     }
     if (cmd === 'delbot') {
       const t = args[0];
-      if (!t) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}delbot <BOT1 / number>`]])
-        });
-      }
+      if (!t) return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}delbot <BOT1 / number>\`` });
       if (t.toUpperCase().startsWith('BOT')) {
         botManager.removeBot(t.toUpperCase());
-        return sock.sendMessage(chat, {
-          text: panelMsg('BOT REMOVED', [['Bot', t.toUpperCase()]])
-        });
+        return sock.sendMessage(chat, { text: `🗑️ 𝐑𝐞𝐦𝐨𝐯𝐞𝐝 *${t.toUpperCase()}*` });
       }
       const num = normalizeNum(t);
       let c = 0;
       for (const [id, b] of botManager.bots) {
         if (b.phoneNumber === num) { botManager.removeBot(id); c++; }
       }
-      return sock.sendMessage(chat, {
-        text: panelMsg('BOT REMOVE', [['Removed', c ? `${c} bot(s)` : 'Not found']])
-      });
+      return sock.sendMessage(chat, { text: c ? `🗑️ Removed ${c} bot(s).` : '✨ Bot not found.' });
     }
 
     if (cmd === 'tgsadd') {
       const t = args.join(' ').trim();
-      if (!t) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}tgsadd <text>`]])
-        });
-      }
+      if (!t) return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}tgsadd <text>\`` });
       tgsTextPool.push(t);
       saveJson(TGS_TEXT_FILE, tgsTextPool);
-      return sock.sendMessage(chat, {
-        text: panelMsg('TGS POOL', [['Saved Count', `${tgsTextPool.length}`]])
-      });
+      return sock.sendMessage(chat, { text: `✨ TGS text saved (*${tgsTextPool.length}*)` });
     }
     if (cmd === 'tgstxtlist') {
       return sock.sendMessage(chat, { text: formatTextList('TGS TEXTS', tgsTextPool) });
     }
     if (cmd === 'tgstextrm') {
       const q = args.join(' ').trim();
-      if (!q) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}tgstextrm <index_or_text>`]])
-        });
-      }
+      if (!q) return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}tgstextrm <index_or_text>\`` });
       const res = removeFromPool(tgsTextPool, q);
-      if (!res.removed) {
-        return sock.sendMessage(chat, { text: panelMsg('TGS POOL', [['Error', 'Not found']]) });
-      }
+      if (!res.removed) return sock.sendMessage(chat, { text: '✨ Text not found.' });
       tgsTextPool = res.pool;
       saveJson(TGS_TEXT_FILE, tgsTextPool);
-      return sock.sendMessage(chat, { text: panelMsg('TGS POOL', [['Removed', res.removed]]) });
+      return sock.sendMessage(chat, { text: `🗑️ Removed: "${res.removed}"` });
     }
     if (cmd === 'tgsaddemj') {
-      if (!args.length) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}tgsaddemj <emojis>`]])
-        });
-      }
+      if (!args.length) return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}tgsaddemj ✨ 💎 🪩\`` });
       tgsEmojiPool = args;
       saveJson(TGS_EMOJI_FILE, tgsEmojiPool);
-      return sock.sendMessage(chat, { text: panelMsg('TGS EMOJIS', [['Set', tgsEmojiPool.join(' ')]]) });
+      return sock.sendMessage(chat, { text: `✨ TGS emojis set: ${tgsEmojiPool.join(' ')}` });
     }
     if (cmd === 'tgsclear') {
       tgsTextPool = []; tgsEmojiPool = [];
       saveJson(TGS_TEXT_FILE, []); saveJson(TGS_EMOJI_FILE, []);
       tgsTextIndex = 0;
-      return sock.sendMessage(chat, { text: panelMsg('TGS POOL', [['Status', 'Cleared']]) });
+      return sock.sendMessage(chat, { text: '🗑️ TGS pool cleared.' });
     }
     if (cmd === 'tgsstart') {
       const resolved = await resolveTargetChat(chat, senderNum, isDM);
-      if (!resolved.ok) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('TARGET REQUIRED', [['Command', `${PREFIX}startgc [ms] <link>`]])
-        });
-      }
+      if (!resolved.ok) return sock.sendMessage(chat, { text: `✨ Bind GC via \`${PREFIX}startgc [ms] <link>\` or use in a group.` });
       const targetChat = resolved.targetChat;
       const d = resolveDelayMs(args[0], senderNum, HEAVY_LOOP_DELAY_MS);
       const targets = extractTargets(m, args, targetChat, senderNum);
-      if (!targets.length) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('TARGET REQUIRED', [['Command', `${PREFIX}hadd <@user/JID/num>`]])
-        });
-      }
-      if (!tgsTextPool.length) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('POOL EMPTY', [['Command', `${PREFIX}tgsadd <text>`]])
-        });
-      }
+      if (!targets.length) return sock.sendMessage(chat, { text: `✨ Lock targets via \`${PREFIX}hadd\` or pass target/JID.` });
+      if (!tgsTextPool.length) return sock.sendMessage(chat, { text: `✨ Add text via \`${PREFIX}tgsadd <text>\`` });
 
       const key = 'tgs:' + targetChat;
-      if (loopEntries.has(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('TGS', [['Status', 'Already running']]) });
-      }
+      if (loopEntries.has(key)) return sock.sendMessage(chat, { text: '✨ TGS is already running.' });
 
       tgsCounters.set(key, 0);
       const { tags, mentions } = formatTargetMentions(targets);
@@ -2057,7 +1733,7 @@ async function processMessage(sock, m, sessionObj = null) {
             count++;
             tgsCounters.set(key, count);
 
-            const emoji = tgsEmojiPool.length ? getRandomEmoji(tgsEmojiPool) : '•';
+            const emoji = tgsEmojiPool.length ? getRandomEmoji(tgsEmojiPool) : '✨';
             const currentText = tgsTextPool[tgsTextIndex] || '';
             tgsTextIndex = (tgsTextIndex + 1) % tgsTextPool.length;
             const msg = `${tags}\n\n${currentText}\n\n[[ ${count} ]] ${emoji}`;
@@ -2075,81 +1751,53 @@ async function processMessage(sock, m, sessionObj = null) {
       return;
     }
     if (cmd === 'tgsstop') {
-      const targetChat = normalizeJid(gcTargets.get(senderNum) || chat) || chat;
+      const targetChat = gcTargets.get(senderNum) || chat;
       const key = 'tgs:' + targetChat;
-      if (!stopLoopByKey(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('TGS', [['Status', 'Not running']]) });
-      }
+      if (!stopLoopByKey(key)) return sock.sendMessage(chat, { text: '✨ TGS is not running.' });
       await sendTargetGcNotice(sock, chat, targetChat, makeStopBanner('TGS'));
       return;
     }
 
     if (cmd === 'hakiadd') {
       const t = args.join(' ').trim();
-      if (!t) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}hakiadd <text>`]])
-        });
-      }
+      if (!t) return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}hakiadd <text>\`` });
       hakiTextPool.push(t);
       saveJson(HAKI_TEXT_FILE, hakiTextPool);
-      return sock.sendMessage(chat, {
-        text: panelMsg('HAKI POOL', [['Saved Count', `${hakiTextPool.length}`]])
-      });
+      return sock.sendMessage(chat, { text: `✨ Haki text saved (*${hakiTextPool.length}*)` });
     }
     if (cmd === 'hakitxtlist') {
       return sock.sendMessage(chat, { text: formatTextList('HAKI TEXTS', hakiTextPool) });
     }
     if (cmd === 'hakitextrm') {
       const q = args.join(' ').trim();
-      if (!q) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}hakitextrm <index_or_text>`]])
-        });
-      }
+      if (!q) return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}hakitextrm <index_or_text>\`` });
       const res = removeFromPool(hakiTextPool, q);
-      if (!res.removed) {
-        return sock.sendMessage(chat, { text: panelMsg('HAKI POOL', [['Error', 'Not found']]) });
-      }
+      if (!res.removed) return sock.sendMessage(chat, { text: '✨ Text not found.' });
       hakiTextPool = res.pool;
       saveJson(HAKI_TEXT_FILE, hakiTextPool);
-      return sock.sendMessage(chat, { text: panelMsg('HAKI POOL', [['Removed', res.removed]]) });
+      return sock.sendMessage(chat, { text: `🗑️ Removed: "${res.removed}"` });
     }
     if (cmd === 'hakiaddemj') {
-      if (!args.length) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}hakiaddemj <emojis>`]])
-        });
-      }
+      if (!args.length) return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}hakiaddemj ✨ 💎 🪩\`` });
       hakiEmojiPool = args;
       saveJson(HAKI_EMOJI_FILE, hakiEmojiPool);
-      return sock.sendMessage(chat, { text: panelMsg('HAKI EMOJIS', [['Set', hakiEmojiPool.join(' ')]]) });
+      return sock.sendMessage(chat, { text: `✨ Haki emojis set: ${hakiEmojiPool.join(' ')}` });
     }
     if (cmd === 'hakiclear') {
       hakiTextPool = []; hakiEmojiPool = [];
       saveJson(HAKI_TEXT_FILE, []); saveJson(HAKI_EMOJI_FILE, []);
       hakiTextIndex = 0;
-      return sock.sendMessage(chat, { text: panelMsg('HAKI POOL', [['Status', 'Cleared']]) });
+      return sock.sendMessage(chat, { text: '🗑️ Haki pool cleared.' });
     }
     if (cmd === 'hakistart') {
       const resolved = await resolveTargetChat(chat, senderNum, isDM);
-      if (!resolved.ok) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('TARGET REQUIRED', [['Command', `${PREFIX}startgc [ms] <link>`]])
-        });
-      }
+      if (!resolved.ok) return sock.sendMessage(chat, { text: `✨ Bind GC via \`${PREFIX}startgc [ms] <link>\` or use in a group.` });
       const targetChat = resolved.targetChat;
       const d = resolveDelayMs(args[0], senderNum, HEAVY_LOOP_DELAY_MS);
-      if (!hakiTextPool.length) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('POOL EMPTY', [['Command', `${PREFIX}hakiadd <text>`]])
-        });
-      }
+      if (!hakiTextPool.length) return sock.sendMessage(chat, { text: `✨ Add text via \`${PREFIX}hakiadd <text>\`` });
 
       const key = 'haki:' + targetChat;
-      if (loopEntries.has(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('HAKI', [['Status', 'Already running']]) });
-      }
+      if (loopEntries.has(key)) return sock.sendMessage(chat, { text: '✨ Haki is already running.' });
 
       hakiCounters.set(key, 0);
 
@@ -2167,7 +1815,7 @@ async function processMessage(sock, m, sessionObj = null) {
             count++;
             hakiCounters.set(key, count);
 
-            const emoji = hakiEmojiPool.length ? getRandomEmoji(hakiEmojiPool) : '•';
+            const emoji = hakiEmojiPool.length ? getRandomEmoji(hakiEmojiPool) : '✨';
             const currentText = hakiTextPool[hakiTextIndex] || '';
             hakiTextIndex = (hakiTextIndex + 1) % hakiTextPool.length;
             const msg = `${currentText}\n\n[[ ${count} ]] ${emoji}`;
@@ -2185,68 +1833,44 @@ async function processMessage(sock, m, sessionObj = null) {
       return;
     }
     if (cmd === 'hakistop') {
-      const targetChat = normalizeJid(gcTargets.get(senderNum) || chat) || chat;
+      const targetChat = gcTargets.get(senderNum) || chat;
       const key = 'haki:' + targetChat;
-      if (!stopLoopByKey(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('HAKI', [['Status', 'Not running']]) });
-      }
+      if (!stopLoopByKey(key)) return sock.sendMessage(chat, { text: '✨ Haki is not running.' });
       await sendTargetGcNotice(sock, chat, targetChat, makeStopBanner('HAKI'));
       return;
     }
 
     if (cmd === 'csadd') {
       const t = args.join(' ').trim();
-      if (!t) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}csadd <text>`]])
-        });
-      }
+      if (!t) return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}csadd <text>\`` });
       csTextPool.push(t);
       saveJson(CS_TEXT_FILE, csTextPool);
-      return sock.sendMessage(chat, {
-        text: panelMsg('CS POOL', [['Saved Count', `${csTextPool.length}`]])
-      });
+      return sock.sendMessage(chat, { text: `✨ CS text saved (*${csTextPool.length}*)` });
     }
     if (cmd === 'cstxtlist') {
       return sock.sendMessage(chat, { text: formatTextList('CS TEXTS', csTextPool) });
     }
     if (cmd === 'cstextrm') {
       const q = args.join(' ').trim();
-      if (!q) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}cstextrm <index_or_text>`]])
-        });
-      }
+      if (!q) return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}cstextrm <index_or_text>\`` });
       const res = removeFromPool(csTextPool, q);
-      if (!res.removed) {
-        return sock.sendMessage(chat, { text: panelMsg('CS POOL', [['Error', 'Not found']]) });
-      }
+      if (!res.removed) return sock.sendMessage(chat, { text: '✨ Text not found.' });
       csTextPool = res.pool;
       saveJson(CS_TEXT_FILE, csTextPool);
-      return sock.sendMessage(chat, { text: panelMsg('CS POOL', [['Removed', res.removed]]) });
+      return sock.sendMessage(chat, { text: `🗑️ Removed: "${res.removed}"` });
     }
     if (cmd === 'csclear') {
       csTextPool = []; saveJson(CS_TEXT_FILE, []); csTextIndex = 0;
-      return sock.sendMessage(chat, { text: panelMsg('CS POOL', [['Status', 'Cleared']]) });
+      return sock.sendMessage(chat, { text: '🗑️ CS pool cleared.' });
     }
     if (cmd === 'csstart') {
       const resolved = await resolveTargetChat(chat, senderNum, isDM);
-      if (!resolved.ok) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('TARGET REQUIRED', [['Command', `${PREFIX}startgc [ms] <link>`]])
-        });
-      }
+      if (!resolved.ok) return sock.sendMessage(chat, { text: `✨ Bind GC via \`${PREFIX}startgc [ms] <link>\` or use in a group.` });
       const targetChat = resolved.targetChat;
       const d = resolveDelayMs(args[0], senderNum, DEFAULT_LOOP_DELAY_MS);
-      if (!csTextPool.length) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('POOL EMPTY', [['Command', `${PREFIX}csadd <text>`]])
-        });
-      }
+      if (!csTextPool.length) return sock.sendMessage(chat, { text: `✨ Add text via \`${PREFIX}csadd <text>\`` });
       const key = 'cs:' + targetChat;
-      if (loopEntries.has(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('CS', [['Status', 'Already running']]) });
-      }
+      if (loopEntries.has(key)) return sock.sendMessage(chat, { text: '✨ CS is already running.' });
 
       const startCs = (delayVal) => {
         startManagedLoop({
@@ -2273,75 +1897,47 @@ async function processMessage(sock, m, sessionObj = null) {
       return;
     }
     if (cmd === 'csstop') {
-      const targetChat = normalizeJid(gcTargets.get(senderNum) || chat) || chat;
+      const targetChat = gcTargets.get(senderNum) || chat;
       const key = 'cs:' + targetChat;
-      if (!stopLoopByKey(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('CS', [['Status', 'Not running']]) });
-      }
+      if (!stopLoopByKey(key)) return sock.sendMessage(chat, { text: '✨ CS is not running.' });
       await sendTargetGcNotice(sock, chat, targetChat, makeStopBanner('CS'));
       return;
     }
 
     if (cmd === 'nteadd') {
       const t = args.join(' ').trim();
-      if (!t) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}nteadd <text>`]])
-        });
-      }
+      if (!t) return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}nteadd <text>\`` });
       nteTextPool.push(t);
       saveJson(NTE_TEXT_FILE, nteTextPool);
-      return sock.sendMessage(chat, {
-        text: panelMsg('NTE POOL', [['Saved Count', `${nteTextPool.length}`]])
-      });
+      return sock.sendMessage(chat, { text: `✨ NTE text saved (*${nteTextPool.length}*)` });
     }
     if (cmd === 'ntetxtlist') {
       return sock.sendMessage(chat, { text: formatTextList('NTE TEXTS', nteTextPool) });
     }
     if (cmd === 'ntetextrm') {
       const q = args.join(' ').trim();
-      if (!q) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}ntetextrm <index_or_text>`]])
-        });
-      }
+      if (!q) return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}ntetextrm <index_or_text>\`` });
       const res = removeFromPool(nteTextPool, q);
-      if (!res.removed) {
-        return sock.sendMessage(chat, { text: panelMsg('NTE POOL', [['Error', 'Not found']]) });
-      }
+      if (!res.removed) return sock.sendMessage(chat, { text: '✨ Text not found.' });
       nteTextPool = res.pool;
       saveJson(NTE_TEXT_FILE, nteTextPool);
-      return sock.sendMessage(chat, { text: panelMsg('NTE POOL', [['Removed', res.removed]]) });
+      return sock.sendMessage(chat, { text: `🗑️ Removed: "${res.removed}"` });
     }
     if (cmd === 'nteclear') {
       nteTextPool = []; saveJson(NTE_TEXT_FILE, []); nteTextIndex = 0;
-      return sock.sendMessage(chat, { text: panelMsg('NTE POOL', [['Status', 'Cleared']]) });
+      return sock.sendMessage(chat, { text: '🗑️ NTE pool cleared.' });
     }
     if (cmd === 'nte' && args[0]?.toLowerCase() === 'start') {
       const resolved = await resolveTargetChat(chat, senderNum, isDM);
-      if (!resolved.ok) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('TARGET REQUIRED', [['Command', `${PREFIX}startgc [ms] <link>`]])
-        });
-      }
+      if (!resolved.ok) return sock.sendMessage(chat, { text: `✨ Bind GC via \`${PREFIX}startgc [ms] <link>\` or use in a group.` });
       const targetChat = resolved.targetChat;
       const d = resolveDelayMs(args[1], senderNum, DEFAULT_LOOP_DELAY_MS);
       const targets = extractTargets(m, args.slice(1), targetChat, senderNum);
-      if (!targets.length) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('TARGET REQUIRED', [['Command', `${PREFIX}hadd <@user/JID/num>`]])
-        });
-      }
-      if (!nteTextPool.length) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('POOL EMPTY', [['Command', `${PREFIX}nteadd <text>`]])
-        });
-      }
+      if (!targets.length) return sock.sendMessage(chat, { text: `✨ Lock targets via \`${PREFIX}hadd\` or pass target/JID.` });
+      if (!nteTextPool.length) return sock.sendMessage(chat, { text: `✨ Add text via \`${PREFIX}nteadd <text>\`` });
 
       const key = 'nte:' + targetChat;
-      if (loopEntries.has(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('NTE', [['Status', 'Already running']]) });
-      }
+      if (loopEntries.has(key)) return sock.sendMessage(chat, { text: '✨ NTE is already running.' });
 
       const { tags, mentions } = formatTargetMentions(targets);
 
@@ -2370,20 +1966,16 @@ async function processMessage(sock, m, sessionObj = null) {
       return;
     }
     if (cmd === 'ntestop') {
-      const targetChat = normalizeJid(gcTargets.get(senderNum) || chat) || chat;
+      const targetChat = gcTargets.get(senderNum) || chat;
       const key = 'nte:' + targetChat;
-      if (!stopLoopByKey(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('NTE', [['Status', 'Not running']]) });
-      }
+      if (!stopLoopByKey(key)) return sock.sendMessage(chat, { text: '✨ NTE is not running.' });
       await sendTargetGcNotice(sock, chat, targetChat, makeStopBanner('NTE'));
       return;
     }
 
     if (cmd === 'xsadd') {
       const isImg = m.message.imageMessage || m.message.extendedTextMessage?.contextInfo?.quotedMessage?.imageMessage;
-      if (!isImg) {
-        return sock.sendMessage(chat, { text: panelMsg('XS MEDIA', [['Info', 'Reply to an image']]) });
-      }
+      if (!isImg) return sock.sendMessage(chat, { text: '✨ Reply to an image to save XS media.' });
       try {
         let msg = m;
         if (m.message.extendedTextMessage?.contextInfo?.quotedMessage?.imageMessage) {
@@ -2398,11 +1990,9 @@ async function processMessage(sock, m, sessionObj = null) {
           xsTextPool.push(t);
           saveJson(XS_TEXT_FILE, xsTextPool);
         }
-        return sock.sendMessage(chat, {
-          text: panelMsg('XS MEDIA', [['Saved', 'Image'], ['Captions', `${xsTextPool.length}`]])
-        });
+        return sock.sendMessage(chat, { text: `✨ XS media saved (*${xsTextPool.length}* texts)` });
       } catch (e) {
-        return sock.sendMessage(chat, { text: panelMsg('XS ERROR', [['Detail', e.message]]) });
+        return sock.sendMessage(chat, { text: '✨ XS error: ' + e.message });
       }
     }
     if (cmd === 'xstxtlist') {
@@ -2410,53 +2000,29 @@ async function processMessage(sock, m, sessionObj = null) {
     }
     if (cmd === 'xstextrm') {
       const q = args.join(' ').trim();
-      if (!q) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}xstextrm <index_or_text>`]])
-        });
-      }
+      if (!q) return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}xstextrm <index_or_text>\`` });
       const res = removeFromPool(xsTextPool, q);
-      if (!res.removed) {
-        return sock.sendMessage(chat, { text: panelMsg('XS POOL', [['Error', 'Not found']]) });
-      }
+      if (!res.removed) return sock.sendMessage(chat, { text: '✨ Text not found.' });
       xsTextPool = res.pool;
       saveJson(XS_TEXT_FILE, xsTextPool);
-      return sock.sendMessage(chat, { text: panelMsg('XS POOL', [['Removed', res.removed]]) });
+      return sock.sendMessage(chat, { text: `🗑️ Removed: "${res.removed}"` });
     }
     if (cmd === 'xsclear') {
       xsTextPool = []; xsImageBuffer = null; saveJson(XS_TEXT_FILE, []); xsTextIndex = 0;
-      return sock.sendMessage(chat, { text: panelMsg('XS POOL', [['Status', 'Cleared']]) });
+      return sock.sendMessage(chat, { text: '🗑️ XS pool cleared.' });
     }
     if (cmd === 'xsstart') {
       const resolved = await resolveTargetChat(chat, senderNum, isDM);
-      if (!resolved.ok) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('TARGET REQUIRED', [['Command', `${PREFIX}startgc [ms] <link>`]])
-        });
-      }
+      if (!resolved.ok) return sock.sendMessage(chat, { text: `✨ Bind GC via \`${PREFIX}startgc [ms] <link>\` or use in a group.` });
       const targetChat = resolved.targetChat;
       const d = resolveDelayMs(args[0], senderNum, HEAVY_LOOP_DELAY_MS);
       const targets = extractTargets(m, args, targetChat, senderNum);
-      if (!targets.length) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('TARGET REQUIRED', [['Command', `${PREFIX}hadd <@user/JID/num>`]])
-        });
-      }
-      if (!xsImageBuffer) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('MEDIA MISSING', [['Command', `${PREFIX}xsadd`]])
-        });
-      }
-      if (!xsTextPool.length) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('POOL EMPTY', [['Command', `${PREFIX}xsadd <text>`]])
-        });
-      }
+      if (!targets.length) return sock.sendMessage(chat, { text: `✨ Lock targets via \`${PREFIX}hadd\` or pass target/JID.` });
+      if (!xsImageBuffer) return sock.sendMessage(chat, { text: `✨ Save image via \`${PREFIX}xsadd\`` });
+      if (!xsTextPool.length) return sock.sendMessage(chat, { text: `✨ Add caption via \`${PREFIX}xsadd <text>\`` });
 
       const key = 'xs:' + targetChat;
-      if (loopEntries.has(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('XS', [['Status', 'Already running']]) });
-      }
+      if (loopEntries.has(key)) return sock.sendMessage(chat, { text: '✨ XS is already running.' });
 
       const { tags, mentions } = formatTargetMentions(targets);
 
@@ -2485,35 +2051,23 @@ async function processMessage(sock, m, sessionObj = null) {
       return;
     }
     if (cmd === 'xsstop') {
-      const targetChat = normalizeJid(gcTargets.get(senderNum) || chat) || chat;
+      const targetChat = gcTargets.get(senderNum) || chat;
       const key = 'xs:' + targetChat;
-      if (!stopLoopByKey(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('XS', [['Status', 'Not running']]) });
-      }
+      if (!stopLoopByKey(key)) return sock.sendMessage(chat, { text: '✨ XS is not running.' });
       await sendTargetGcNotice(sock, chat, targetChat, makeStopBanner('XS'));
       return;
     }
 
     if (cmd === 'nika') {
       const resolved = await resolveTargetChat(chat, senderNum, isDM);
-      if (!resolved.ok) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('TARGET REQUIRED', [['Command', `${PREFIX}startgc [ms] <link>`]])
-        });
-      }
+      if (!resolved.ok) return sock.sendMessage(chat, { text: `✨ Bind GC via \`${PREFIX}startgc [ms] <link>\` or use in a group.` });
       const targetChat = resolved.targetChat;
       const d = resolveDelayMs(args[0], senderNum, DEFAULT_LOOP_DELAY_MS);
       const targets = extractTargets(m, args, targetChat, senderNum);
-      if (!targets.length) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('TARGET REQUIRED', [['Command', `${PREFIX}hadd <@user/JID/num>`]])
-        });
-      }
+      if (!targets.length) return sock.sendMessage(chat, { text: `✨ Lock targets via \`${PREFIX}hadd\` or pass target/JID.` });
 
       const key = 'nika:' + targetChat;
-      if (loopEntries.has(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('NIKA', [['Status', 'Already running']]) });
-      }
+      if (loopEntries.has(key)) return sock.sendMessage(chat, { text: '✨ Nika is already running.' });
 
       const { tags, mentions } = formatTargetMentions(targets);
 
@@ -2542,29 +2096,21 @@ async function processMessage(sock, m, sessionObj = null) {
       return;
     }
     if (cmd === 'nikastop') {
-      const targetChat = normalizeJid(gcTargets.get(senderNum) || chat) || chat;
+      const targetChat = gcTargets.get(senderNum) || chat;
       const key = 'nika:' + targetChat;
-      if (!stopLoopByKey(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('NIKA', [['Status', 'Not running']]) });
-      }
+      if (!stopLoopByKey(key)) return sock.sendMessage(chat, { text: '✨ Nika is not running.' });
       await sendTargetGcNotice(sock, chat, targetChat, makeStopBanner('NIKA'));
       return;
     }
 
     if (cmd === 'xd') {
       const resolved = await resolveTargetChat(chat, senderNum, isDM);
-      if (!resolved.ok) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('TARGET REQUIRED', [['Command', `${PREFIX}startgc [ms] <link>`]])
-        });
-      }
+      if (!resolved.ok) return sock.sendMessage(chat, { text: `✨ Bind GC via \`${PREFIX}startgc [ms] <link>\` or use in a group.` });
       const targetChat = resolved.targetChat;
       const d = resolveDelayMs(args[0], senderNum, DEFAULT_LOOP_DELAY_MS);
 
       const key = 'xd:' + targetChat;
-      if (loopEntries.has(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('XD', [['Status', 'Already running']]) });
-      }
+      if (loopEntries.has(key)) return sock.sendMessage(chat, { text: '✨ XD is already running.' });
 
       const startXd = (delayVal) => {
         startManagedLoop({
@@ -2591,29 +2137,21 @@ async function processMessage(sock, m, sessionObj = null) {
       return;
     }
     if (cmd === 'xdstop') {
-      const targetChat = normalizeJid(gcTargets.get(senderNum) || chat) || chat;
+      const targetChat = gcTargets.get(senderNum) || chat;
       const key = 'xd:' + targetChat;
-      if (!stopLoopByKey(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('XD', [['Status', 'Not running']]) });
-      }
+      if (!stopLoopByKey(key)) return sock.sendMessage(chat, { text: '✨ XD is not running.' });
       await sendTargetGcNotice(sock, chat, targetChat, makeStopBanner('XD'));
       return;
     }
 
     if (cmd === 'kid') {
       const resolved = await resolveTargetChat(chat, senderNum, isDM);
-      if (!resolved.ok) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('TARGET REQUIRED', [['Command', `${PREFIX}startgc [ms] <link>`]])
-        });
-      }
+      if (!resolved.ok) return sock.sendMessage(chat, { text: `✨ Bind GC via \`${PREFIX}startgc [ms] <link>\` or use in a group.` });
       const targetChat = resolved.targetChat;
       const d = resolveDelayMs(args[0], senderNum, DEFAULT_LOOP_DELAY_MS);
 
       const key = 'kid:' + targetChat;
-      if (loopEntries.has(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('KID', [['Status', 'Already running']]) });
-      }
+      if (loopEntries.has(key)) return sock.sendMessage(chat, { text: '✨ Kid is already running.' });
 
       const startKid = (delayVal) => {
         startManagedLoop({
@@ -2640,28 +2178,20 @@ async function processMessage(sock, m, sessionObj = null) {
       return;
     }
     if (cmd === 'kidstop') {
-      const targetChat = normalizeJid(gcTargets.get(senderNum) || chat) || chat;
+      const targetChat = gcTargets.get(senderNum) || chat;
       const key = 'kid:' + targetChat;
-      if (!stopLoopByKey(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('KID', [['Status', 'Not running']]) });
-      }
+      if (!stopLoopByKey(key)) return sock.sendMessage(chat, { text: '✨ Kid is not running.' });
       await sendTargetGcNotice(sock, chat, targetChat, makeStopBanner('KID'));
       return;
     }
 
     if (cmd === 'park') {
       const resolved = await resolveTargetChat(chat, senderNum, isDM);
-      if (!resolved.ok) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('TARGET REQUIRED', [['Command', `${PREFIX}startgc [ms] <link>`]])
-        });
-      }
+      if (!resolved.ok) return sock.sendMessage(chat, { text: `✨ Bind GC via \`${PREFIX}startgc [ms] <link>\` or use in a group.` });
       const targetChat = resolved.targetChat;
       const d = resolveDelayMs(args[0], senderNum, DEFAULT_PARK_DELAY_MS);
       const key = 'park:' + targetChat;
-      if (loopEntries.has(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('PARK', [['Status', 'Already running']]) });
-      }
+      if (loopEntries.has(key)) return sock.sendMessage(chat, { text: '✨ Park is already running.' });
 
       const startPark = (delayVal) => {
         startManagedLoop({
@@ -2675,14 +2205,7 @@ async function processMessage(sock, m, sessionObj = null) {
             if (!isLoopStillActive(key, runId)) return;
             for (const s of getAllActiveSocks()) {
               if (!isLoopStillActive(key, runId)) return;
-              await sendWithExactTyping(
-                s,
-                targetChat,
-                delayVal,
-                { text: panelMsg('PARK', [['System', BOT_DISPLAY], ['Zone', 'Locked']]) },
-                {},
-                { key, runId }
-              );
+              await sendWithExactTyping(s, targetChat, delayVal, { text: `🪩 *${BOT_DISPLAY}* • 𝐙𝐨𝐧𝐞 𝐋𝐨𝐜𝐤𝐞𝐝` }, {}, { key, runId });
             }
           }
         });
@@ -2693,22 +2216,16 @@ async function processMessage(sock, m, sessionObj = null) {
       return;
     }
     if (cmd === 'parkstop') {
-      const targetChat = normalizeJid(gcTargets.get(senderNum) || chat) || chat;
+      const targetChat = gcTargets.get(senderNum) || chat;
       const key = 'park:' + targetChat;
-      if (!stopLoopByKey(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('PARK', [['Status', 'Not running']]) });
-      }
+      if (!stopLoopByKey(key)) return sock.sendMessage(chat, { text: '✨ Park is not running.' });
       await sendTargetGcNotice(sock, chat, targetChat, makeStopBanner('PARK'));
       return;
     }
 
     if (cmd === 'godnc') {
       const resolved = await resolveTargetChat(chat, senderNum, isDM);
-      if (!resolved.ok) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('TARGET REQUIRED', [['Command', `${PREFIX}startgc [ms] <link>`]])
-        });
-      }
+      if (!resolved.ok) return sock.sendMessage(chat, { text: `✨ Bind GC via \`${PREFIX}startgc [ms] <link>\` or use in a group.` });
       const targetChat = resolved.targetChat;
       const mode = parseInt(args[0], 10);
       const d = resolveDelayMs(args[1], senderNum, HEAVY_LOOP_DELAY_MS);
@@ -2723,15 +2240,11 @@ async function processMessage(sock, m, sessionObj = null) {
       };
       const pool = pools[mode];
       if (!pool || !pool.length) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}godnc <1-5> <ms> <name>`]])
-        });
+        return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}godnc <1-5> <ms> <name>\`` });
       }
 
       const key = 'godnc:' + targetChat;
-      if (loopEntries.has(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('GODNC', [['Status', 'Already running']]) });
-      }
+      if (loopEntries.has(key)) return sock.sendMessage(chat, { text: '✨ GodNC is already running.' });
 
       let idx = 0;
       const startGodnc = (delayVal) => {
@@ -2760,29 +2273,21 @@ async function processMessage(sock, m, sessionObj = null) {
       return;
     }
     if (cmd === 'godncstop') {
-      const targetChat = normalizeJid(gcTargets.get(senderNum) || chat) || chat;
+      const targetChat = gcTargets.get(senderNum) || chat;
       const key = 'godnc:' + targetChat;
-      if (!stopLoopByKey(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('GODNC', [['Status', 'Not running']]) });
-      }
+      if (!stopLoopByKey(key)) return sock.sendMessage(chat, { text: '✨ GodNC is not running.' });
       await sendTargetGcNotice(sock, chat, targetChat, makeStopBanner('GODNC'));
       return;
     }
 
     if (cmd === 'ultradesc') {
       const resolved = await resolveTargetChat(chat, senderNum, isDM);
-      if (!resolved.ok) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('TARGET REQUIRED', [['Command', `${PREFIX}startgc [ms] <link>`]])
-        });
-      }
+      if (!resolved.ok) return sock.sendMessage(chat, { text: `✨ Bind GC via \`${PREFIX}startgc [ms] <link>\` or use in a group.` });
       const targetChat = resolved.targetChat;
       const d = resolveDelayMs(args[0], senderNum, DEFAULT_LOOP_DELAY_MS);
       const customName = args.slice(1).join(' ').trim() || 'TARGET';
       const key = 'ultradesc:' + targetChat;
-      if (loopEntries.has(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('ULTRADESC', [['Status', 'Already running']]) });
-      }
+      if (loopEntries.has(key)) return sock.sendMessage(chat, { text: '✨ UltraDesc is already running.' });
 
       const startUltradesc = (delayVal) => {
         startManagedLoop({
@@ -2809,38 +2314,26 @@ async function processMessage(sock, m, sessionObj = null) {
       return;
     }
     if (cmd === 'ultradescstop') {
-      const targetChat = normalizeJid(gcTargets.get(senderNum) || chat) || chat;
+      const targetChat = gcTargets.get(senderNum) || chat;
       const key = 'ultradesc:' + targetChat;
-      if (!stopLoopByKey(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('ULTRADESC', [['Status', 'Not running']]) });
-      }
+      if (!stopLoopByKey(key)) return sock.sendMessage(chat, { text: '✨ UltraDesc is not running.' });
       await sendTargetGcNotice(sock, chat, targetChat, makeStopBanner('ULTRADESC'));
       return;
     }
 
     if (cmd === 'uniquespm') {
       const resolved = await resolveTargetChat(chat, senderNum, isDM);
-      if (!resolved.ok) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('TARGET REQUIRED', [['Command', `${PREFIX}startgc [ms] <link>`]])
-        });
-      }
+      if (!resolved.ok) return sock.sendMessage(chat, { text: `✨ Bind GC via \`${PREFIX}startgc [ms] <link>\` or use in a group.` });
       const targetChat = resolved.targetChat;
       const mode = parseInt(args[0], 10);
       const d = resolveDelayMs(args[1], senderNum, HEAVY_LOOP_DELAY_MS);
       const customName = args.slice(2).join(' ').trim() || 'TARGET';
       const pools = { 1: uniquespmTextPool, 2: uniquespm2TextPool, 3: uniquespm3TextPool };
       const pool = pools[mode];
-      if (!pool) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}uniquespm <1/2/3> <ms> <name>`]])
-        });
-      }
+      if (!pool) return sock.sendMessage(chat, { text: `✨ 𝐔𝐬𝐚𝐠𝐞: \`${PREFIX}uniquespm <1/2/3> <ms> <name>\`` });
 
       const key = 'uniquespm:' + targetChat;
-      if (loopEntries.has(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('UNIQUESPM', [['Status', 'Already running']]) });
-      }
+      if (loopEntries.has(key)) return sock.sendMessage(chat, { text: '✨ UniqueSpm is already running.' });
 
       let idx = 0;
       const startUniquespm = (delayVal) => {
@@ -2868,29 +2361,19 @@ async function processMessage(sock, m, sessionObj = null) {
       return;
     }
     if (cmd === 'uniquespmstop') {
-      const targetChat = normalizeJid(gcTargets.get(senderNum) || chat) || chat;
+      const targetChat = gcTargets.get(senderNum) || chat;
       const key = 'uniquespm:' + targetChat;
-      if (!stopLoopByKey(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('UNIQUESPM', [['Status', 'Not running']]) });
-      }
+      if (!stopLoopByKey(key)) return sock.sendMessage(chat, { text: '✨ UniqueSpm is not running.' });
       await sendTargetGcNotice(sock, chat, targetChat, makeStopBanner('UNIQUESPM'));
       return;
     }
 
     if (cmd === 'sv') {
       const ctx = m.message.extendedTextMessage?.contextInfo;
-      const rawT = ctx?.participant || ctx?.mentionedJid?.[0] || normalizeJid(args[0]);
-      const t = normalizeJid(rawT) || rawT;
-      if (!t) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('USAGE', [['Command', `${PREFIX}sv <reply/JID>`]])
-        });
-      }
+      const t = ctx?.participant || ctx?.mentionedJid?.[0] || normalizeJid(args[0]);
+      if (!t) return sock.sendMessage(chat, { text: `✨ Reply to target or pass JID + \`${PREFIX}sv\`` });
       activeSvTargets.set(chat, t);
-      return sock.sendMessage(chat, {
-        text: panelMsg('SV TRAP LOCKED', [['Target', `@${jidKey(t)}`]]),
-        mentions: t.endsWith('@g.us') ? [] : [t]
-      });
+      return sock.sendMessage(chat, { text: `🎯 *𝐒𝐕 𝐓𝐫𝐚𝐩 𝐋𝐨𝐜𝐤𝐞𝐝* on @${jidKey(t)}`, mentions: t.endsWith('@g.us') ? [] : [t] });
     }
     if (cmd === 'svstop') {
       activeSvTargets.delete(chat);
@@ -2899,24 +2382,14 @@ async function processMessage(sock, m, sessionObj = null) {
 
     if (cmd === 'swipe') {
       const resolved = await resolveTargetChat(chat, senderNum, isDM);
-      if (!resolved.ok) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('TARGET REQUIRED', [['Command', `${PREFIX}startgc [ms] <link>`]])
-        });
-      }
+      if (!resolved.ok) return sock.sendMessage(chat, { text: `✨ Bind GC via \`${PREFIX}startgc [ms] <link>\` or use in a group.` });
       const targetChat = resolved.targetChat;
       const d = resolveDelayMs(args[0], senderNum, HEAVY_LOOP_DELAY_MS);
       const targets = extractTargets(m, args, targetChat, senderNum);
-      if (!targets.length) {
-        return sock.sendMessage(chat, {
-          text: panelMsg('TARGET REQUIRED', [['Command', `${PREFIX}hadd <@user/JID/num>`]])
-        });
-      }
+      if (!targets.length) return sock.sendMessage(chat, { text: `✨ Lock targets via \`${PREFIX}hadd\` or pass target/JID.` });
 
       const key = 'swipe:' + targetChat;
-      if (loopEntries.has(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('SWIPE', [['Status', 'Already running']]) });
-      }
+      if (loopEntries.has(key)) return sock.sendMessage(chat, { text: '✨ Swipe is already running.' });
 
       activeSwipeTargets.set(targetChat, { targets });
 
@@ -2945,34 +2418,27 @@ async function processMessage(sock, m, sessionObj = null) {
       };
 
       startSwipe(d);
-      await sendTargetGcNotice(sock, chat, targetChat, makeStartBanner('SWIPE', `Nonstop + Reply • ${targets.length} Target(s) • ${d}ms`));
+      await sendTargetGcNotice(sock, chat, targetChat, makeStartBanner('SWIPE', `Loop + Reply • ${targets.length} Target(s) • ${d}ms`));
       return;
     }
     if (cmd === 'swipestop') {
-      const targetChat = normalizeJid(gcTargets.get(senderNum) || chat) || chat;
+      const targetChat = gcTargets.get(senderNum) || chat;
       const key = 'swipe:' + targetChat;
       activeSwipeTargets.delete(targetChat);
-      if (!stopLoopByKey(key)) {
-        return sock.sendMessage(chat, { text: panelMsg('SWIPE', [['Status', 'Not running']]) });
-      }
+      if (!stopLoopByKey(key)) return sock.sendMessage(chat, { text: '✨ Swipe is not running.' });
       await sendTargetGcNotice(sock, chat, targetChat, makeStopBanner('SWIPE'));
       return;
     }
 
     if (cmd === 'active') {
       return sock.sendMessage(chat, {
-        text: panelMsg('ACTIVE MONITOR', [
-          ['NIKA', `${countLoopsByType('nika')}`],
-          ['CS', `${countLoopsByType('cs')}`],
-          ['NTE', `${countLoopsByType('nte')}`],
-          ['TGS', `${countLoopsByType('tgs')}`],
-          ['HAKI', `${countLoopsByType('haki')}`],
-          ['XS', `${countLoopsByType('xs')}`],
-          ['GODNC', `${countLoopsByType('godnc')}`],
-          ['SWIPE', `${countLoopsByType('swipe')}`],
-          ['SV', `${activeSvTargets.size}`],
-          ['Bots Online', `${getAllActiveSocks().length}`]
-        ])
+        text: `╔══════════════════════════════╗
+║  📊 *𝐀𝐜𝐭𝐢𝐯𝐞 𝐌𝐨𝐧𝐢𝐭𝐨𝐫*  📊  ║
+╚══════════════════════════════╝
+✦ *𝐍𝐈𝐊𝐀*  : ${countLoopsByType('nika')}   ✦ *𝐂𝐒*    : ${countLoopsByType('cs')}   ✦ *𝐍𝐓𝐄*  : ${countLoopsByType('nte')}
+✦ *𝐓𝐆𝐒*   : ${countLoopsByType('tgs')}   ✦ *𝐇𝐀𝐊𝐈*  : ${countLoopsByType('haki')}   ✦ *𝐗𝐒*    : ${countLoopsByType('xs')}
+✦ *𝐆𝐎𝐃𝐍𝐂* : ${countLoopsByType('godnc')}   ✦ *𝐒𝐖𝐈𝐏𝐄* : ${countLoopsByType('swipe')}   ✦ *𝐒𝐕*    : ${activeSvTargets.size}
+🤖 *𝐎𝐧𝐥𝐢𝐧𝐞 𝐁𝐨𝐭𝐬* : *${getAllActiveSocks().length}*`
       });
     }
     if (cmd === 'freeze') {
@@ -2980,7 +2446,12 @@ async function processMessage(sock, m, sessionObj = null) {
       detainedUsers.clear();
       sysLog('FREEZE', 'All loops stopped and detentions cleared.');
       return sock.sendMessage(chat, {
-        text: panelMsg('SYSTEM FREEZE', [['Status', 'All timers halted']])
+        text: `╔══════════════════════════════╗
+║  ❄️ *𝐀𝐥𝐥 𝐋𝐨𝐨𝐩𝐬 𝐅𝐫𝐨𝐳𝐞𝐧*  ❄️  ║
+╚══════════════════════════════╝
+✨ *𝐒𝐭𝐚𝐭𝐮𝐬* : All timers halted
+──────────────────────────────
+${getFreshTagline()}`
       });
     }
   } catch (err) {
@@ -2988,50 +2459,35 @@ async function processMessage(sock, m, sessionObj = null) {
   }
 }
 
-// ====================== CONNECTION-READY PAIRING ======================
-function isMainSocketReady(sock) {
-  if (!sock) return false;
-  const ws = sock.ws;
-  return Boolean(ws && ws.readyState === 1);
-}
-
-async function waitForMainSocketReady(timeoutMs = 15000) {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    if (mainSock && isMainSocketReady(mainSock)) {
-      return mainSock;
-    }
-    await delay(500);
-  }
-  return mainSock || null;
-}
-
+// ====================== MAIN BOOTLOADER ======================
 let isStartingMain = false;
-let pendingPairingPhone = null;
+let reconnectTimer = null;
 
-async function startBot(phoneNumber = null) {
-  if (phoneNumber) {
-    pendingPairingPhone = normalizeNum(phoneNumber);
-  }
+async function startBot() {
   if (isStartingMain) return;
   isStartingMain = true;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
 
   try {
-    ensureDirs();
+    drawTerminalHeader('𝐒𝐓𝐀𝐑𝐓𝐈𝐍𝐆 𝐂𝐎𝐑𝐄');
     sysLog('BOOT', `Launching ${BOT_NAME} (${ENGINE_TAG})...`);
 
     const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR);
     const { version } = await fetchLatestBaileysVersion();
 
+    if (mainSock?.ws) {
+      try { mainSock.ws.close(); } catch {}
+    }
+
     const sock = makeWASocket({
       version,
-      logger: pino({ level: 'silent' }),
-      auth: {
-        creds: state.creds,
-        keys: makeCacheableSignalKeyStore(state.keys, pino({ level: 'silent' }))
-      },
-      browser: Browsers.ubuntu('Chrome'),
+      auth: state,
       printQRInTerminal: false,
+      logger: pino({ level: 'silent' }),
+      browser: Browsers.ubuntu('Chrome'),
       markOnlineOnConnect: false,
       syncFullHistory: false,
       keepAliveIntervalMs: 25000
@@ -3039,43 +2495,73 @@ async function startBot(phoneNumber = null) {
 
     mainSock = sock;
     sock.ev.on('creds.update', saveCreds);
+    let pairingRequested = false;
 
     sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
+      const envPhone = normalizeNum(process.env.PAIR_PHONE || process.env.BOT_NUMBER || '');
+
+      if (!state.creds.registered && !pairingRequested && connection === 'connecting') {
+        pairingRequested = true;
+        drawTerminalHeader('𝐖𝐀𝐈𝐓𝐈𝐍𝐆 𝐅𝐎𝐑 𝐏𝐀𝐈𝐑𝐈𝐍𝐆');
+
+        const digits = envPhone || normalizeNum(
+          await ask(`✦ [${clock()}] 〔𝐈𝐍𝐏𝐔𝐓〕 Main bot number (without +): `)
+        );
+
+        if (digits && digits.length >= 10) {
+          try {
+            await delay(4000);
+            let code = await sock.requestPairingCode(digits);
+            code = code?.match(/.{1,4}/g)?.join('-') || code;
+            sysLog('PAIR', `Main Pairing Code (+${digits}) ➔ ${code}`);
+          } catch (e) {
+            sysLog('ERR', `Pairing error: ${e?.message || e}`);
+            pairingRequested = false;
+          }
+        } else if (!isTTY) {
+          sysLog('INFO', 'No PAIR_PHONE env set in non-TTY environment; waiting for registered session or env.');
+        }
+      }
+
       if (connection === 'close') {
         isStartingMain = false;
-        const code = lastDisconnect?.error?.output?.statusCode;
-        setBotState('Offline', 'Not Connected', botState.pairingCode);
+        pairingRequested = false;
+        const code = (lastDisconnect?.error instanceof Boom)
+          ? lastDisconnect.error.output.statusCode
+          : lastDisconnect?.error?.output?.statusCode;
+
         sysLog('STOP', `Connection closed (Code: ${code || 'N/A'})`);
 
         if (AUTO_RESTART && code !== DisconnectReason.loggedOut) {
           sysLog('SYNC', 'Restarting in 8s...');
-          setTimeout(() => startBot(pendingPairingPhone), 8000);
+          reconnectTimer = setTimeout(startBot, 8000);
         } else if (code === DisconnectReason.loggedOut) {
-          pendingPairingPhone = null;
           if (fs.existsSync(SESSION_DIR)) {
             fs.rmSync(SESSION_DIR, { recursive: true, force: true });
           }
-          ensureDirs();
-          setBotState('Offline', 'Not Connected', '');
+          fs.mkdirSync(SESSION_DIR, { recursive: true });
+          drawTerminalHeader('𝐒𝐓𝐎𝐏𝐏𝐄𝐃 (𝐋𝐎𝐆𝐆𝐄𝐃 𝐎𝐔𝐓)');
           sysLog('EXIT', 'Session logged out and cleared.');
         }
       }
 
       if (connection === 'open') {
         isStartingMain = false;
-        pendingPairingPhone = null;
-        const liveNum = sock.user?.id ? jidKey(sock.user.id) : 'Connected';
-        setBotState('Online', liveNum, '');
-        sysLog('LIVE', `${BOT_NAME} is online (+${liveNum}).`);
+        drawTerminalHeader('𝐎𝐍𝐋𝐈𝐍𝐄 & 𝐋𝐈𝐕𝐄');
+        sysLog('LIVE', `${BOT_NAME} is up and running.`);
 
         if (activeOwner) {
+          const onlineCard = `╔══════════════════════════════╗
+║  🪩 *${BOT_DISPLAY}*  🪩  ║
+╚══════════════════════════════╝
+🟢 *𝐒𝐭𝐚𝐭𝐮𝐬* : 𝐎𝐧𝐥𝐢𝐧𝐞 & 𝐑𝐞𝐚𝐝𝐲
+✨ *𝐏𝐫𝐞𝐟𝐢𝐱* : *${PREFIX}*
+👑 *𝐎𝐰𝐧𝐞𝐫*  : @${activeOwner}
+──────────────────────────────
+${getFreshTagline()}`;
           try {
             await sock.sendMessage(activeOwner + '@s.whatsapp.net', {
-              text: panelMsg('BOT ONLINE', [
-                ['System', BOT_DISPLAY],
-                ['Prefix', PREFIX],
-                ['Owner', `@${activeOwner}`]
-              ]),
+              text: onlineCard,
               mentions: [activeOwner + '@s.whatsapp.net']
             });
           } catch {}
@@ -3096,89 +2582,8 @@ async function startBot(phoneNumber = null) {
   } catch (err) {
     isStartingMain = false;
     sysLog('CRASH', `Start failure: ${err.message}`);
-    setTimeout(() => startBot(pendingPairingPhone), 8000);
+    reconnectTimer = setTimeout(startBot, 8000);
   }
 }
 
-async function requestPairingWhenConnected(phoneInput, targetSocket = null) {
-  const digits = normalizeNum(phoneInput);
-  if (!digits || digits.length < 10) {
-    return { ok: false, error: 'Enter valid WhatsApp number with country code.' };
-  }
-
-  const readySock = await waitForMainSocketReady(15000);
-  if (!readySock) {
-    return { ok: false, error: 'Connection not ready yet. Wait a moment and try again.' };
-  }
-
-  try {
-    await delay(1200);
-    let code = await readySock.requestPairingCode(digits);
-    code = code?.match(/.{1,4}/g)?.join('-') || code;
-    setBotState(botState.status, botState.connectedNumber, code);
-    sysLog('PAIR', `Pairing Code (+${digits}) -> ${code}`);
-    io.emit('pairing_code', code);
-    if (targetSocket) {
-      targetSocket.emit('pairing_code', code);
-    }
-    return { ok: true, code, phone: digits };
-  } catch (err) {
-    sysLog('ERR', `Pairing error: ${err?.message || err}`);
-    return { ok: false, error: err?.message || 'Pairing failed.' };
-  }
-}
-
-io.on('connection', (socket) => {
-  socket.emit('status_update', botState);
-
-  socket.on('start_bot', async (data) => {
-    if (data?.password !== ADMIN_PASSWORD) {
-      return socket.emit('log', { type: 'error', msg: 'Wrong Password!' });
-    }
-    const cleanPhone = normalizeNum(data?.phone);
-    if (!cleanPhone || cleanPhone.length < 10) {
-      return socket.emit('log', { type: 'error', msg: 'Enter valid WhatsApp number with country code.' });
-    }
-
-    socket.emit('log', { type: 'info', msg: `Connecting socket for +${cleanPhone}...` });
-    await startBot(cleanPhone);
-    const res = await requestPairingWhenConnected(cleanPhone, socket);
-
-    if (!res.ok) {
-      socket.emit('log', { type: 'error', msg: res.error });
-    } else {
-      socket.emit('log', { type: 'success', msg: `Pairing code ready: ${res.code}` });
-    }
-  });
-
-  socket.on('stop_bot', async (data) => {
-    if (data?.password !== ADMIN_PASSWORD) {
-      return socket.emit('log', { type: 'error', msg: 'Wrong Password!' });
-    }
-    stopAllTimers();
-    pendingPairingPhone = null;
-    if (mainSock) {
-      try { await mainSock.logout(); } catch {}
-      mainSock = null;
-    }
-    if (fs.existsSync(SESSION_DIR)) {
-      fs.rmSync(SESSION_DIR, { recursive: true, force: true });
-    }
-    ensureDirs();
-    setBotState('Offline', 'Not Connected', '');
-    sysLog('STOP', 'Bot logged out & session cleared.');
-  });
-});
-
-if (fs.existsSync(path.join(SESSION_DIR, 'creds.json'))) {
-  startBot();
-}
-
-setInterval(() => {
-  const appUrl = process.env.RENDER_EXTERNAL_URL || `http://127.0.0.1:${PORT}`;
-  fetch(`${appUrl}/health`).catch(() => {});
-}, 5 * 60 * 1000);
-
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`${BOT_NAME} server running on port ${PORT}`);
-});
+startBot();
